@@ -165,11 +165,17 @@ class Pipeline:
         self.claude = Claude()
         self.openrouter = OpenRouter()
         self.elevenlabs = ElevenLabs()
-        self.image_slots = asyncio.Semaphore(4)
+        self.image_slots = asyncio.Semaphore(config.IMAGE_CONCURRENCY)
         self.video_slots = asyncio.Semaphore(8)
         self.voice_slots = asyncio.Semaphore(4)
+        self.stop_after = STAGES[-1]
+        self.paid_tasks: list[asyncio.Task] = []
+        self.lipsync_tasks: list[asyncio.Task] = []
 
     async def close(self) -> None:
+        for task in self.lipsync_tasks:
+            task.cancel()
+        await asyncio.gather(*self.paid_tasks, *self.lipsync_tasks, return_exceptions=True)
         await self.openrouter.close()
         await self.elevenlabs.close()
 
@@ -181,7 +187,11 @@ class Pipeline:
     def direction(self) -> Direction:
         return Direction.model_validate(self.state.get("direction"))
 
+    def reaches(self, stage: str) -> bool:
+        return STAGES.index(self.stop_after) >= STAGES.index(stage)
+
     async def run(self, stop_after: str) -> None:
+        self.stop_after = stop_after
         steps: dict[str, Callable[[], Awaitable[None]]] = {
             "write": self.write,
             "voices": self.voices,
@@ -192,9 +202,14 @@ class Pipeline:
             "film": self.film,
             "render": self.render,
         }
+        ahead: dict[str, asyncio.Task] = {}
         for stage in STAGES:
             print(f"\n== {stage} ==")
-            await steps[stage]()
+            await (ahead.pop(stage) if stage in ahead else steps[stage]())
+            if stage == "write" and self.reaches("design"):
+                print("Character Sheets und Ortsbilder entstehen parallel zu Stimmen und Regie")
+                ahead["design"] = asyncio.create_task(self.design())
+                self.paid_tasks.append(ahead["design"])
             print(f"Kosten bisher: {self.state.total_usd:.2f} $ ({usd_to_eur(self.state.total_usd, config.USD_PER_EUR):.2f} €)")
             if stage == stop_after:
                 print("Angehalten. Weiter mit: uv run xfaktor")
@@ -217,6 +232,9 @@ class Pipeline:
     async def render(self) -> None:
         from xfaktor.render import render_episode
 
+        if self.lipsync_tasks:
+            print("Warte auf Lip-Sync ...")
+            await asyncio.gather(*self.lipsync_tasks)
         output = await render_episode(self.state)
         self.state.set("output", str(output.relative_to(self.state.directory)))
         try:
@@ -462,6 +480,10 @@ class Pipeline:
             ],
             f"frames, Szene {s}",
         )
+        if self.reaches("render"):
+            from xfaktor.render import lipsync_scene
+
+            self.lipsync_tasks.append(asyncio.create_task(lipsync_scene(self.state, s, scene)))
 
     async def scene_image(
         self, key: str, relative: str, description: str, scene: Scene, location: Location,

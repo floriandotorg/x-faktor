@@ -28,6 +28,12 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 - **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts steht. Zuerst entsteht die Totale, danach die Standbilder der Sprecher mit der Totale als Referenz. Jede Figur behält ihre Bildseite und schaut zur anderen.
 - **Auflösung:** `VIDEO_RESOLUTION` in `src/xfaktor/config.py` steht auf `360p`, der günstigsten Stufe. `720p` kostet das Dreifache und zeigt Gesichter und Hände deutlich sauberer.
 
+### Was parallel läuft
+
+- Character Sheets und Ortsbilder entstehen gleichzeitig mit Stimmen, Aufnahmen und Regieplan, weil sie nur das Drehbuch brauchen.
+- Bis zu `IMAGE_CONCURRENCY` (8) Bilder entstehen gleichzeitig.
+- Sobald die Standbilder einer Dialogszene fertig sind, rechnet talkinghead lokal die Lippenbewegungen, während die übrigen Bilder und die Videos noch entstehen. Der Schnitt findet sie dann fertig vor.
+
 Jede Stufe speichert ihren Stand in `episodes/<id>/state.json`. Nach einem Abbruch macht `uv run xfaktor` dort weiter, ohne Fertiges erneut zu bezahlen.
 
 ## Setup

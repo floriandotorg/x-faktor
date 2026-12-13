@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from xfaktor import config
 from xfaktor.media import duration, run
-from xfaktor.models import Screenplay
+from xfaktor.models import Scene, Screenplay
 from xfaktor.state import EpisodeState
 
 W, H = config.VIDEO_SIZE
@@ -139,19 +139,52 @@ async def talking_video(image: Path, voice: Path, seconds: float, cache: Path) -
         return False
     cache.parent.mkdir(parents=True, exist_ok=True)
     padded = cache.with_suffix(".wav")
+    partial = cache.with_name(f"{cache.stem}.partial{cache.suffix}")
     delay = int(VOICE_DELAY * 1000)
     await ffmpeg("-i", str(voice), "-af", f"adelay={delay}:all=1,apad=whole_dur={seconds}", "-ac", "1", "-ar", "44100", str(padded))
     try:
         async with TALKINGHEAD_SLOTS:
-            await run(config.TALKINGHEAD, str(image), str(padded), "-o", str(cache))
+            await run(config.TALKINGHEAD, str(image), str(padded), "-o", str(partial))
+        partial.replace(cache)
     except RuntimeError as error:
-        cache.unlink(missing_ok=True)
         failed.write_text(str(error))
         print(f"Lip-Sync für {image.name} nicht möglich, nehme Kamerafahrt")
         return False
     finally:
         padded.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
     return True
+
+
+def line_seconds(seconds: float) -> float:
+    return seconds + VOICE_DELAY + LINE_GAP
+
+
+def lipsync_directory(state: EpisodeState) -> Path | None:
+    return state.file("lipsync") if (state.get("brief") or {}).get("lipsync", config.LIPSYNC) else None
+
+
+def dialogue_lines(state: EpisodeState, s: int, scene: Scene) -> list[tuple[Path, Path, float]]:
+    return [
+        (
+            state.file(state.artifact(f"still:{s}:{line.speaker}")["path"]),
+            state.file(state.artifact(f"line:{s}:{n}")["path"]),
+            state.artifact(f"line:{s}:{n}")["duration"],
+        )
+        for n, line in enumerate(scene.lines)
+    ]
+
+
+async def lipsync_scene(state: EpisodeState, s: int, scene: Scene) -> list[Path | None]:
+    lines = dialogue_lines(state, s, scene)
+    directory = lipsync_directory(state)
+    if directory is None:
+        return [None] * len(lines)
+    caches = [directory / f"scene-{s:02}-line{n}.mp4" for n in range(len(lines))]
+    synced = await asyncio.gather(
+        *(talking_video(still, voice, line_seconds(seconds), cache) for (still, voice, seconds), cache in zip(lines, caches))
+    )
+    return [cache if ok else None for cache, ok in zip(caches, synced)]
 
 
 async def talking_segment(video: Path, voice: Path, seconds: float, target: Path) -> None:
@@ -165,25 +198,17 @@ async def talking_segment(video: Path, voice: Path, seconds: float, target: Path
 
 
 async def dialogue_scene(
-    intro: Path, lines: list[tuple[Path, Path, float]], work: Path, target: Path, lipsync_dir: Path | None
+    intro: Path, lines: list[tuple[Path, Path, float]], talking: list[Path | None], work: Path, target: Path
 ) -> None:
     intro_part = work / f"{target.stem}-intro.mp4"
     await clip_segment(intro, config.INTRO_SHOT_SECONDS, 0.8, intro_part)
-    lengths = [seconds + VOICE_DELAY + LINE_GAP for _, _, seconds in lines]
-    talking = [lipsync_dir / f"{target.stem}-line{n}.mp4" if lipsync_dir else None for n in range(len(lines))]
-    synced = await asyncio.gather(
-        *(
-            talking_video(still, voice, length, video) if video else asyncio.sleep(0, False)
-            for (still, voice, _), length, video in zip(lines, lengths, talking)
-        )
-    )
     parts = [intro_part]
-    for n, ((still, voice, _), length, video, ok) in enumerate(zip(lines, lengths, talking, synced)):
+    for n, ((still, voice, seconds), video) in enumerate(zip(lines, talking)):
         part = work / f"{target.stem}-line{n}.mp4"
-        if video and ok:
-            await talking_segment(video, voice, length, part)
+        if video:
+            await talking_segment(video, voice, line_seconds(seconds), part)
         else:
-            await still_segment(still, voice, length, n, part)
+            await still_segment(still, voice, line_seconds(seconds), n, part)
         parts.append(part)
     raw = work / f"{target.stem}-raw.mp4"
     await concat(parts, raw)
@@ -265,36 +290,30 @@ async def render_episode(state: EpisodeState) -> Path:
     work = state.file("render")
     work.mkdir(exist_ok=True)
     slots = asyncio.Semaphore(3)
-    lipsync = (state.get("brief") or {}).get("lipsync", config.LIPSYNC)
-    if lipsync and not shutil.which(config.TALKINGHEAD):
+    if lipsync_directory(state) and not shutil.which(config.TALKINGHEAD):
         print("Hinweis: talkinghead ist nicht installiert, Dialoge bekommen nur Kamerafahrten (siehe README)")
-    lipsync_dir = state.file("lipsync") if lipsync else None
 
     async def scene(s: int) -> Path:
         target = work / f"scene-{s:02}.mp4"
         item = screenplay.scenes[s]
+        talking = await lipsync_scene(state, s, item) if item.kind == "dialogue" else []
         async with slots:
             if item.kind == "narration":
                 clips = [(state.file(state.artifact(f"video:{s}:{k}")["path"]), seconds) for k, seconds in enumerate(plan[s])]
                 await narration_scene(clips, state.file(state.artifact(f"line:{s}:0")["path"]), work, target)
             else:
-                lines = [
-                    (
-                        state.file(state.artifact(f"still:{s}:{line.speaker}")["path"]),
-                        state.file(state.artifact(f"line:{s}:{n}")["path"]),
-                        state.artifact(f"line:{s}:{n}")["duration"],
-                    )
-                    for n, line in enumerate(item.lines)
-                ]
-                await dialogue_scene(state.file(state.artifact(f"video:{s}:0")["path"]), lines, work, target, lipsync_dir)
+                intro = state.file(state.artifact(f"video:{s}:0")["path"])
+                await dialogue_scene(intro, dialogue_lines(state, s, item), talking, work, target)
         print(f"Szene {s + 1}/{len(screenplay.scenes)} gerendert")
         return target
 
     if len(direction["scenes"]) != len(screenplay.scenes):
         raise RuntimeError("Regieplan passt nicht zum Drehbuch")
-    scenes = await asyncio.gather(*(scene(s) for s in range(len(screenplay.scenes))))
     ending = work / "ending.mp4"
-    await ending_segment(screenplay.is_true, ending)
+    scenes, _ = await asyncio.gather(
+        asyncio.gather(*(scene(s) for s in range(len(screenplay.scenes)))),
+        ending_segment(screenplay.is_true, ending),
+    )
     overlays = []
     for n, (text, start, end) in enumerate([(screenplay.title, config.TITLE_START, config.TITLE_END), *config.CREDITS]):
         overlay = work / f"overlay-{n}.png"

@@ -27,7 +27,12 @@ async def run(*args: str) -> str:
     process = await asyncio.create_subprocess_exec(
         *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await process.communicate()
+    except asyncio.CancelledError:
+        process.kill()
+        await process.wait()
+        raise
     if process.returncode != 0:
         raise RuntimeError(f"{args[0]} fehlgeschlagen:\n{' '.join(args)}\n{stderr.decode()[-3000:]}")
     return stdout.decode()
