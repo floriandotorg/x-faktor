@@ -1,7 +1,9 @@
 import argparse
 import asyncio
+import json
 import secrets
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from dotenv import load_dotenv
 from xfaktor import config
 from xfaktor.pipeline import STAGES, Pipeline, estimate_summary
 from xfaktor.planning import usd_to_eur
-from xfaktor.state import EpisodeState, latest_unfinished
+from xfaktor.state import EpisodeState, latest_unfinished, unfinished
 
 COMMANDS = {"run", "new", "render", "redo", "status", "list", "cleanup-voices", "selftest", "-h", "--help"}
 
@@ -30,6 +32,23 @@ def resolve_theme(idea: str | None, theme: str) -> str:
     if theme:
         parts.append(theme.strip())
     return "\n".join(parts)
+
+
+def confirm_new_episode(episodes_dir: Path, assume_yes: bool, ask: Callable[[str], str] = input) -> None:
+    waiting = unfinished(episodes_dir)
+    if not waiting or assume_yes:
+        return
+    print("Achtung, es sind noch Folgen im Backofen:")
+    for directory in waiting:
+        screenplay = json.loads((directory / "state.json").read_text()).get("screenplay") or {}
+        print(f"  {directory.name}  {screenplay.get('title', '(noch ohne Drehbuch)')}")
+    print(f"Fortsetzen mit: uv run xfaktor --episode {waiting[0].name}")
+    try:
+        answer = ask("Wirklich eine neue Folge starten? [j/N] ")
+    except EOFError:
+        raise SystemExit("Keine neue Folge gestartet. Ohne Rückfrage geht es mit --yes.")
+    if answer.strip().lower() not in ("j", "ja", "y", "yes"):
+        raise SystemExit("Keine neue Folge gestartet.")
 
 
 def create_episode(theme: str, research: bool, lipsync: bool) -> EpisodeState:
@@ -54,6 +73,7 @@ async def run(args: argparse.Namespace) -> None:
     if args.episode:
         state = episode_state(args.episode)
     elif theme or args.research:
+        confirm_new_episode(config.EPISODES_DIR, args.yes)
         state = create_episode(theme, args.research, not args.no_lipsync)
     elif directory := latest_unfinished(config.EPISODES_DIR):
         state = EpisodeState(directory)
@@ -64,6 +84,7 @@ async def run(args: argparse.Namespace) -> None:
 
 
 async def new(args: argparse.Namespace) -> None:
+    confirm_new_episode(config.EPISODES_DIR, args.yes)
     await run_pipeline(create_episode(resolve_theme(args.idea, args.theme), args.research, not args.no_lipsync), args)
 
 
@@ -135,6 +156,7 @@ def add_run_options(command: argparse.ArgumentParser) -> None:
         "--research", action="store_true", help="Wahre Folgen auf echten, per Websuche gefundenen Fällen aufbauen"
     )
     command.add_argument("--no-lipsync", action="store_true", help="Dialogbilder ohne Lippenbewegung, nur Kamerafahrt")
+    command.add_argument("--yes", action="store_true", help="Neue Folge ohne Rückfrage starten, auch wenn eine unfertig ist")
     command.add_argument("--stop-after", choices=STAGES, default="render", help="Nach dieser Stufe anhalten")
 
 

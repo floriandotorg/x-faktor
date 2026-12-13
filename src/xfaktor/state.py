@@ -4,11 +4,16 @@ from pathlib import Path
 from typing import Any
 
 
+def unfinished(episodes_dir: Path) -> list[Path]:
+    return [
+        path.parent
+        for path in sorted(episodes_dir.glob("*/state.json"), reverse=True)
+        if not json.loads(path.read_text()).get("output")
+    ]
+
+
 def latest_unfinished(episodes_dir: Path) -> Path | None:
-    for path in sorted(episodes_dir.glob("*/state.json"), reverse=True):
-        if not json.loads(path.read_text()).get("output"):
-            return path.parent
-    return None
+    return next(iter(unfinished(episodes_dir)), None)
 
 
 class EpisodeState:

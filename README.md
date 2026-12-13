@@ -88,7 +88,8 @@ uv run xfaktor cleanup-voices <id>
 - Ein Text hinter dem Befehl gibt Thema, Idee oder Vorgaben vor, auch als Pfad zu einer Textdatei. Mit Text startet immer eine neue Folge, ohne Text wird eine unfertige fortgesetzt.
 - `--stop-after write` hält nach dem Drehbuch (`episodes/<id>/drehbuch.md`) an. Der nächste Aufruf von `uv run xfaktor` macht weiter.
 - Vor den Videos werden die Gesamtkosten hochgerechnet und angezeigt.
-- `new` startet eine neue Folge, auch wenn noch eine unfertige existiert.
+- `new` startet eine neue Folge, auch wenn noch eine unfertige existiert. Ist noch eine Folge unfertig, fragt xfaktor vorher nach, ebenso bei einem Aufruf mit Text oder `--research`. `--yes` überspringt die Rückfrage.
+- `uv run xfaktor --episode <id>` setzt eine bestimmte Folge fort, `uv run xfaktor list` zeigt alle.
 - Dialogbilder bekommen Lippenbewegungen (talkinghead, lokal, kostenlos). `--no-lipsync` schaltet das für eine neue Folge ab. Klappt es bei einem Bild nicht, etwa weil kein Gesicht erkannt wird, bleibt es dort bei der Kamerafahrt. Fertige Lip-Sync-Clips werden in `episodes/<id>/lipsync/` zwischengespeichert, ein neuer Schnitt rechnet sie nicht noch einmal.
 - `redo` verwirft Teile (Präfixe wie `still:5:`, `video:3:` oder `direction`), danach erzeugt `uv run xfaktor --episode <id>` sie neu.
 - Voice Design legt pro Folge neue Stimmen bei ElevenLabs an. Nach dem Schnitt werden sie automatisch gelöscht, damit die Stimmplätze nicht volllaufen. `cleanup-voices` löscht die Stimmen einer abgebrochenen Folge von Hand. Wer bei einer fertigen Folge Zeilen neu einsprechen lässt, bekommt dafür neu entworfene Stimmen.
