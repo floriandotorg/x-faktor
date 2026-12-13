@@ -6,26 +6,28 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 
 | Stufe | Was passiert | Modell |
 |---|---|---|
-| `write` | Autorenraum: 6 Ideen aus zufälligen Zutaten, Auswahl, Drehbuch mit rotem Faden, Hörprobe. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 wählt aus und hört Probe |
+| `write` | Autorenraum: 6 Ideen aus zufälligen Zutaten, Auswahl nach Überraschung, frei geschriebenes Drehbuch, Hörprobe, zweite Fassung. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 rät, wählt aus und hört Probe, Sonnet 5.5 überträgt ins Produktionsformat |
 | `voices` | Eine eigene Stimme pro Figur aus ihrer Beschreibung | ElevenLabs Voice Design |
 | `record` | Alle Zeilen sprechen, Längen messen | ElevenLabs Eleven v4 |
-| `direct` | Shot-Liste, Bild-/Video-Prompts passend zu den Längen und feste Positionen für Dialoge | Claude Sonnet 5.5 |
+| `direct` | Shot-Liste mit einer sichtbaren Handlung pro Einstellung, passend zu den Längen, und feste Positionen für Dialoge | Claude Sonnet 5.5 |
 | `design` | Character Sheets und Ortsbilder als Referenzen | Nano Banana 3 (OpenRouter) |
-| `frames` | Keyframes für B-Roll, pro Dialog eine Totale und daraus die Standbilder der Sprecher, alles geprüft | Nano Banana 3, Sonnet 5.5 |
+| `frames` | Keyframes für B-Roll, pro Dialog eine nahe Zweier-Einstellung und daraus die Gegenschüsse über die Schulter, alles geprüft | Nano Banana 3, Sonnet 5.5 |
 | `film` | B-Roll mit Atmo-Ton in 360p, vorher Kostenhochrechnung | Gemini Omni 1.2 Flash (OpenRouter) |
 | `render` | Schnitt in 1080p, Lip-Sync für Dialoge, Kamerafahrten, Ducking, Musik, Titel, Filmkorn, Lautheitsnorm | ffmpeg, talkinghead |
 
 ### Wie eine Geschichte entsteht
 
-1. **Ideen:** Fable schreibt sechs kurze Pitches. Jeder nennt das eine Unmögliche und seine Regel.
-2. **Auswahl:** Opus wählt den Pitch, der einen starken Aufhänger hat und sich als eine Kette aus Ursache und Wirkung erzählen lässt. Es sagt, was wegfallen soll, und schlägt keine neuen Ideen vor.
-3. **Drehbuch:** Fable legt zuerst den roten Faden fest (Regel, Antrieb, fünf bis sieben Schritte mit „deshalb“ oder „aber“, Ende) und schreibt danach die Szenen direkt im Produktionsformat. Harte Vorgaben wie ein einziger Erzähler, Dialoge nur von Angesicht zu Angesicht und höchstens vier Figuren werden automatisch geprüft.
-4. **Hörprobe:** Opus bekommt nur das, was gesprochen wird, erzählt die Geschichte nach und vergleicht sie mit dem roten Faden. Bleibt etwas unklar, überarbeitet Fable genau einmal: klären, kürzen oder umstellen, nichts hinzufügen.
+1. **Ideen:** Fable schreibt sechs kurze Pitches und soll dabei jeweils den ersten, naheliegenden Einfall verwerfen.
+2. **Auswahl:** Opus sieht zuerst nur Titel und Logline und rät, wie jede Folge ausgeht. Danach wählt es den Pitch, dessen echtes Ende am weitesten von der Vorhersage entfernt ist und trotzdem stimmig wirkt. So gewinnt nicht mehr automatisch die schlichteste Idee. Machbarkeit ist nur noch ein Ausschlusskriterium.
+3. **Drehbuch:** Fable schreibt frei als Text, nicht als JSON: erst einen kurzen Bauplan (was das Publikum glaubt, was wirklich stimmt, welche beiläufigen Sätze die Wende vorbereiten, was in der Mitte schiefgeht), dann die Szenen. Der Prompt erklärt Ziele und Gründe statt Regeln aufzulisten: Niemand in der Geschichte erklärt das Rätsel, Figuren reagieren wie Menschen, und ein Dialog ist ein kleiner Streit zwischen zwei Leuten, die etwas voneinander wollen.
+4. **Produktionsfassung:** Sonnet überträgt den Text ins Produktionsformat und ergänzt Aussehen, Kleidung, Stimmen und Orte. Ein Abgleich stellt sicher, dass jeder gesprochene Satz wörtlich aus dem Drehbuch stammt.
+5. **Hörprobe:** Opus hört die Folge ohne die letzten zwei Szenen und sagt drei Enden voraus. Dann hört es alles und berichtet als Zuhörer: wo der Faden riss, welche Sätze falsch klangen (zum Beispiel jemand erklärt das Rätsel oder nimmt das Unmögliche einfach hin) und ob das Ende vorhersehbar war.
+6. **Zweite Fassung:** Hat die Hörprobe etwas gefunden, schreibt Fable genau einmal neu. War das Ende vorhersehbar, sucht es eine neue Wende. Figuren, Orte und das eine Unmögliche bleiben, weitere seltsame Ereignisse kommen nicht dazu. Harte Vorgaben wie ein einziger Erzähler, Dialoge nur von Angesicht zu Angesicht, nur Erwachsene und höchstens vier Figuren werden automatisch geprüft.
 
 ### Wie Bilder und Videos entstehen
 
-- **B-Roll:** Jeder Clip ist ein Standbild, das sich leicht bewegt. Die Kamera steht fest, es gibt eine kleine, durchgehende Bewegung und keine abgeschlossenen Handlungen. Der Videoprompt verlangt ausdrücklich eine einzige Einstellung ohne Schnitt, weil Gemini Omni sonst von sich aus mehrere Einstellungen schneidet.
-- **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts steht. Zuerst entsteht die Totale, danach die Standbilder der Sprecher mit der Totale als Referenz. Jede Figur behält ihre Bildseite und schaut zur anderen.
+- **B-Roll:** Jede Einstellung zeigt, was der Erzähler gerade sagt, als eine einfache sichtbare Handlung: Er zählt die Becher, sie tippt in die Kasse, der Löffel hebt sich von allein. Die Kamera steht fest und nichts kommt von außen ins Bild. Der Videoprompt verlangt ausdrücklich eine einzige Einstellung ohne Schnitt, weil Gemini Omni sonst von sich aus mehrere Einstellungen schneidet.
+- **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts sitzt oder steht. Zuerst entsteht eine nahe Zweier-Einstellung von der Seite. Aus ihr entsteht für jeden Sprecher der Gegenschuss über die Schulter des Gegenübers: gleicher Platz, gleiche Haltung, gleicher Tisch, und das Gegenüber bleibt als Schulter im Anschnitt. Die Bildprüfung vergleicht jeden Gegenschuss mit der Zweier-Einstellung. Die Zweier-Einstellung läuft 3 Sekunden als Auftakt und zeigt eine kleine Handlung aus der Szene.
 - **Auflösung:** `VIDEO_RESOLUTION` in `src/xfaktor/config.py` steht auf `360p`, der günstigsten Stufe. `720p` kostet das Dreifache und zeigt Gesichter und Hände deutlich sauberer.
 
 ### Was parallel läuft

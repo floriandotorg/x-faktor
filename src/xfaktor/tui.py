@@ -887,7 +887,7 @@ async def run_demo(step_delay: float = 0.35) -> None:
                         ]
                     },
                 ),
-                ("choice", "Auswahl", 0.14, {"chosen": 0, "reason": "Klarer Haken", "keep_simple": "Nur zwei Figuren"}),
+                ("choice", "Auswahl", 0.14, {"chosen": 0, "reason": "Ende nicht erraten"}),
                 ("first_draft", "Drehbuch", 0.54, {"ok": True}),
                 ("listening", "Hörprobe", 0.16, {"ok": True}),
             ]

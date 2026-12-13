@@ -6,6 +6,7 @@ ASSETS_DIR = ROOT / "assets"
 
 WRITER_MODEL = "claude-fable-5-2"
 EDITOR_MODEL = "claude-opus-5-5"
+ADAPTER_MODEL = "claude-sonnet-5-5"
 RESEARCH_MODEL = "claude-sonnet-5-5"
 DIRECTOR_MODEL = "claude-sonnet-5-5"
 CHECKER_MODEL = "claude-sonnet-5-5"
@@ -29,7 +30,7 @@ VIDEO_USD_PER_SECOND = {"360p": 0.023172, "720p": 0.069504, "1080p": 0.104256}[V
 TTS_USD_PER_1K_CHARS = 0.08
 USD_PER_EUR = 1.15
 
-INTRO_SHOT_SECONDS = 4
+INTRO_SHOT_SECONDS = 3
 LIPSYNC = True
 TALKINGHEAD = "talkinghead"
 MAX_IMAGE_ATTEMPTS = 3

@@ -42,10 +42,10 @@ TRACK_WEIGHTS: dict[str, float] = {
 WRITE_STEP_SECONDS: dict[str, float] = {
     "research": 35.0,
     "ideas": 45.0,
-    "choice": 25.0,
-    "first_draft": 75.0,
-    "listening": 30.0,
-    "revision": 65.0,
+    "choice": 45.0,
+    "first_draft": 90.0,
+    "listening": 90.0,
+    "revision": 130.0,
 }
 
 WRITE_STEP_LABELS: dict[str, str] = {
@@ -889,10 +889,10 @@ class ProductionTracker:
             write_descriptions = {
                 "research": "Echte Fälle per Websuche recherchieren (Sonnet 5.5)",
                 "ideas": f"{config.PITCH_COUNT} Story-Ideen aus den Zutaten entwerfen (Fable 5.2)",
-                "choice": "Stärksten Pitch im Autorenraum auswählen (Opus 5.5)",
-                "first_draft": "Drehbuch mit rotem Faden schreiben (Fable 5.2)",
-                "listening": "Blinde Hörprobe des Dialog-Transkripts (Opus 5.5)",
-                "revision": "Gezielte Überarbeitung nach Hörprobe (Fable 5.2)",
+                "choice": "Enden raten und die Idee mit der größten Überraschung wählen (Opus 5.5)",
+                "first_draft": "Bauplan und Drehbuch frei schreiben (Fable 5.2)",
+                "listening": "Produktionsfassung, Ende raten und blinde Hörprobe (Sonnet 5.5, Opus 5.5)",
+                "revision": "Zweite Fassung nach der Hörprobe (Fable 5.2)",
             }
             for key in remaining_steps[:2]:
                 items.append(write_descriptions[key])

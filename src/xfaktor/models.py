@@ -53,8 +53,8 @@ class Scene(Stored):
         "director. Nothing the audience needs in order to follow the story may exist only here"
     )
     lines: list[Line] = Field(
-        description="Narration: exactly one line, a first-person past-tense voice-over by the narrator. "
-        "Dialogue: two to six lines between characters present in the scene."
+        description="Narration: exactly one line, the first-person voice-over of the narrator. Dialogue: one line "
+        "per turn between characters present in the scene."
     )
 
 
@@ -67,34 +67,13 @@ class Screenplay(Stored):
     scenes: list[Scene]
 
 
-class Spine(Stored):
-    rule: str = Field(
-        description="The one impossible thing and the single rule it follows, in one sentence. Story language"
-    )
-    want: str = Field(
-        description="What the protagonist wants and the flaw or wrong choice that drives the story. Story language"
-    )
-    beats: list[str] = Field(
-        description="Five to seven beats, one sentence each, story language. Every beat after the first begins "
-        "with the story language's word for 'therefore' or 'but' and is caused by the beat before it"
-    )
-    ending: str = Field(
-        description="The final turn, how it follows from the rule and from the protagonist's own choice, and "
-        "which earlier spoken lines prepare it. Story language"
-    )
-
-
-class Script(Stored):
-    spine: Spine
-    screenplay: Screenplay
-
-
 class Pitch(Stored):
     title: str
-    logline: str = Field(description="One surprising sentence in the story language")
-    rule: str = Field(description="The one impossible thing and the single rule it follows. Story language")
+    logline: str = Field(description="One sentence that makes someone stop and listen. Story language")
+    rule: str = Field(description="The one impossible thing and how it behaves, in one sentence. Story language")
     story: str = Field(
-        description="Four to six sentences from setup to ending, each following from the one before. Story language"
+        description="Five to seven sentences, story language: the setup, what the protagonist does with the impossible "
+        "thing, what goes wrong, and the final turn with what it reveals"
     )
 
 
@@ -102,23 +81,31 @@ class Pitches(Stored):
     pitches: list[Pitch]
 
 
+class Guesses(Stored):
+    endings: list[str] = Field(description="The predicted endings in the requested order, one or two sentences each")
+
+
 class PitchVerdict(Stored):
     chosen: int = Field(description="Index of the pitch to produce")
     reason: str
-    keep_simple: str = Field(
-        description="What to leave out, merge or simplify so the chosen pitch stays one clear chain of cause and "
-        "effect in three to four minutes. No new plot ideas"
-    )
 
 
-class ColdRead(Stored):
+class Reading(Stored):
     retelling: str = Field(description="What happened and why, in four to six sentences, from the transcript alone")
-    rule: str = Field(description="The rule of the uncanny as a first-time listener would state it")
-    ending: str = Field(description="What the ending means, as understood from the transcript alone")
-    problems: list[str] = Field(
-        description="Concrete problems, each naming the scene and what a listener misses there. Empty if none"
+    lost: list[str] = Field(
+        description="Moments where a first-time listener does not know who is speaking, where or when we are, what "
+        "just happened or why someone acts. Each names the scene and what is missing. Empty if none"
     )
-    clear: bool = Field(description="True only if a first-time listener can follow the whole story and its ending")
+    flat: list[str] = Field(
+        description="The moments that ring false or fall flat, at most six, most damaging first. Each quotes the "
+        "line and says in one clause what is wrong with it. Empty if none"
+    )
+    ending: str = Field(
+        description="How the real ending compares with the guesses made before hearing it, and which earlier spoken "
+        "lines prepare it, in two or three sentences"
+    )
+    predictable: bool = Field(description="True if one of the guesses already contains the final turn")
+    keep: str = Field(description="What works best and has to survive a revision, in one or two sentences")
 
 
 class Shot(Stored):
@@ -127,15 +114,15 @@ class Shot(Stored):
         "places and close-ups of hands or other details"
     )
     keyframe: str = Field(
-        description="English image prompt for one static frame: shot size, angle, one subject, composition. Only "
-        "what is visible in this frame"
+        description="English image prompt for the first frame of the clip: shot size, angle, one subject, "
+        "composition. Only what is visible in this frame"
     )
     motion: str = Field(
-        description="English. One small continuous movement that can last the whole clip without changing the "
-        "picture. The camera does not move"
+        description="English. The one simple physical action of this shot, done by the subject of the keyframe "
+        "with what is already in the frame. The camera does not move"
     )
     ambience: str = Field(
-        description="English. Two or three continuous background sounds of what is visible, no music, no voices"
+        description="English. Two or three background sounds of what is visible and of the action, no music, no voices"
     )
 
 
@@ -145,15 +132,16 @@ class Position(Stored):
         description="Screen side this character keeps in every image of the scene"
     )
     placement: str = Field(
-        description="English. Where the character stands or sits, their posture and what is directly behind them"
+        description="English. Where the character sits or stands, their posture, what they hold and what is "
+        "directly behind them. True for the whole conversation"
     )
 
 
 class Still(Stored):
     speaker: str = Field(description="Character id of the speaker")
     framing: str = Field(
-        description="English. Expression, posture and hands of the speaker, matching what they say in this scene. "
-        "Screen side, eyeline and background come from the staging"
+        description="English. Expression of the speaker and what the hands do, matching what they say in this "
+        "scene. Camera, eyeline, place and background come from the staging"
     )
 
 
@@ -162,8 +150,8 @@ class SceneDirection(Stored):
         description="Narration: empty. Dialogue: one position per character present in the scene."
     )
     shots: list[Shot] = Field(
-        description="Narration: the b-roll shots in the order of the voice-over. Dialogue: exactly one master "
-        "shot showing every character in their position."
+        description="Narration: the b-roll shots in the order of the voice-over. Dialogue: exactly one two-shot "
+        "showing every character in their position."
     )
     stills: list[Still] = Field(description="Narration: empty. Dialogue: exactly one still per distinct speaker.")
 
