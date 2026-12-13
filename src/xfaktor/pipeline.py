@@ -13,7 +13,10 @@ from xfaktor.claude import Claude, RefusalError
 from xfaktor.elevenlabs import ElevenLabs
 from xfaktor.ingredients import draw
 from xfaktor.media import claude_image, duration
-from xfaktor.models import Direction, ImageCheck, Location, Pitch, Pitches, PitchVerdict, Scene, Screenplay
+from xfaktor.models import (
+    Character, ColdRead, Direction, ImageCheck, Location, Pitch, Pitches, PitchVerdict, Scene, SceneDirection,
+    Screenplay, Script, Spine,
+)
 from xfaktor.openrouter import OpenRouter
 from xfaktor.planning import estimate_video_seconds, fit_shots, shot_count_range, shot_durations, usd_to_eur
 from xfaktor.retry import retry
@@ -24,6 +27,11 @@ STAGES = ["write", "voices", "record", "direct", "design", "frames", "film", "re
 
 MAX_AUDIO_TAGS_PER_LINE = 4
 AUDIO_TAG = re.compile(r"\[([^\]]+)\]")
+SPOKEN_WORDS = (300, 520)
+SCENES = (5, 10)
+MAX_CAST = 4
+MAX_LOCATIONS = 4
+SCRIPT_ATTEMPTS = 3
 
 
 def audio_tags(text: str) -> list[str]:
@@ -51,8 +59,52 @@ def validate_screenplay(screenplay: Screenplay) -> list[str]:
             problems += audio_tag_problems(f"Scene {s} line {n}", line.text)
         if scene.kind == "narration" and len(scene.lines) != 1:
             problems.append(f"Scene {s}: narration needs exactly one line")
-        if scene.kind == "dialogue" and len(scene.lines) < 2:
-            problems.append(f"Scene {s}: dialogue needs at least two lines")
+        if scene.kind == "dialogue":
+            speakers = {l.speaker for l in scene.lines}
+            if len(speakers) < 2:
+                problems.append(f"Scene {s}: dialogue needs two different speakers who talk face to face")
+            problems += [
+                f"Scene {s}: '{speaker}' speaks but is not present in the scene"
+                for speaker in sorted(speakers - set(scene.characters))
+            ]
+    narrators = sorted({scene.lines[0].speaker for scene in screenplay.scenes if scene.kind == "narration" and scene.lines})
+    if len(narrators) > 1:
+        problems.append(f"The episode needs exactly one narrator, found {narrators}")
+    return problems
+
+
+def spoken_words(screenplay: Screenplay) -> int:
+    return sum(len(AUDIO_TAG.sub(" ", line.text).split()) for scene in screenplay.scenes for line in scene.lines)
+
+
+def validate_format(screenplay: Screenplay) -> list[str]:
+    problems = []
+    words = spoken_words(screenplay)
+    if not SPOKEN_WORDS[0] <= words <= SPOKEN_WORDS[1]:
+        problems.append(f"The episode has {words} spoken words, it needs 350 to 460")
+    if not SCENES[0] <= len(screenplay.scenes) <= SCENES[1]:
+        problems.append(f"The episode has {len(screenplay.scenes)} scenes, it needs 6 to 9")
+    if len(screenplay.characters) > MAX_CAST:
+        problems.append(f"The episode has {len(screenplay.characters)} characters, at most {MAX_CAST} are allowed")
+    if len(screenplay.locations) > MAX_LOCATIONS:
+        problems.append(f"The episode has {len(screenplay.locations)} locations, at most {MAX_LOCATIONS} are allowed")
+    return problems
+
+
+def staging_problems(s: int, scene: Scene, planned: SceneDirection) -> list[str]:
+    problems = []
+    if not planned.shots:
+        return [f"Scene {s}: dialogue needs a master shot"]
+    present = set(scene.characters)
+    if {p.character for p in planned.staging} != present or len(planned.staging) != len(present):
+        problems.append(f"Scene {s}: staging must place exactly the characters {sorted(present)}, each once")
+    speakers = {l.speaker for l in scene.lines}
+    if {p.side for p in planned.staging if p.character in speakers} != {"left", "right"}:
+        problems.append(f"Scene {s}: the speakers must be on opposite screen sides")
+    if set(planned.shots[0].visible_characters) != present:
+        problems.append(f"Scene {s}: the master shot must show exactly the characters {sorted(present)}")
+    if {still.speaker for still in planned.stills} != speakers or len(planned.stills) != len(speakers):
+        problems.append(f"Scene {s}: stills must cover exactly the speakers {sorted(speakers)}, one each")
     return problems
 
 
@@ -61,15 +113,14 @@ def validate_direction(direction: Direction, screenplay: Screenplay, narration_a
         return [f"Expected {len(screenplay.scenes)} scenes, got {len(direction.scenes)}"]
     problems = []
     for s, (scene, planned) in enumerate(zip(screenplay.scenes, direction.scenes)):
-        if scene.kind == "narration":
+        if scene.kind == "dialogue":
+            problems += staging_problems(s, scene, planned)
+        else:
             fewest, _ = shot_count_range(narration_audio[s])
             if len(planned.shots) < fewest:
                 problems.append(f"Scene {s}: needs at least {fewest} shots, got {len(planned.shots)}")
-        elif not planned.shots:
-            problems.append(f"Scene {s}: dialogue needs an intro shot")
-        speakers = {l.speaker for l in scene.lines} if scene.kind == "dialogue" else set()
-        if {still.speaker for still in planned.stills} != speakers:
-            problems.append(f"Scene {s}: stills must cover exactly the speakers {sorted(speakers)}")
+            if planned.stills:
+                problems.append(f"Scene {s}: narration has no stills")
         for k, shot in enumerate(planned.shots):
             problems += [
                 f"Scene {s} shot {k}: '{c}' is not present in the scene"
@@ -173,9 +224,33 @@ class Pipeline:
         self.state.set(key, stored)
         return stored
 
+    async def script(self, key: str, label: str, request: str) -> Script:
+        if (saved := self.state.get(key)) is not None:
+            return Script.model_validate(saved)
+        print(f"{label} ...")
+        for attempt in range(SCRIPT_ATTEMPTS):
+            script, cost = await self.ask(config.WRITER_MODEL, "high", prompts.WRITERS_ROOM, request, Script)
+            self.state.add_cost("write", f"{key}:{attempt}", cost)
+            broken = validate_screenplay(script.screenplay)
+            problems = broken + validate_format(script.screenplay)
+            if not problems:
+                break
+            print("Drehbuch verletzt Vorgaben:", *problems, sep="\n- ")
+            request = prompts.fix_request(script.model_dump_json(indent=2), problems)
+        if broken:
+            raise RuntimeError("Drehbuch ist auch nach drei Versuchen nicht produzierbar")
+        self.state.set(key, script.model_dump())
+        return script
+
     async def write(self) -> None:
         if self.state.get("screenplay"):
             return
+        try:
+            await self.write_screenplay()
+        finally:
+            self.state.file("autorenraum.md").write_text(writers_room_markdown(self.state))
+
+    async def write_screenplay(self) -> None:
         brief = self.state.get("brief") or {}
         rng = random.Random()
         if self.state.get("is_true") is None:
@@ -183,6 +258,7 @@ class Pipeline:
         is_true = self.state.get("is_true")
         if self.state.get("ingredients") is None:
             self.state.set("ingredients", draw(config.PITCH_COUNT, rng))
+        ingredients = self.state.get("ingredients")
         previous = previous_loglines()
 
         research = ""
@@ -192,68 +268,54 @@ class Pipeline:
                 "Recherche echter Fälle",
                 lambda: self.say(
                     config.RESEARCH_MODEL, "medium", prompts.RESEARCH_SYSTEM,
-                    prompts.research_request(config.PITCH_COUNT, previous), tools=[config.WEB_SEARCH_TOOL],
+                    prompts.research_request(len(ingredients), previous), tools=[config.WEB_SEARCH_TOOL],
                 ),
             )
 
         pitches = Pitches.model_validate(
             await self.checkpoint(
-                "pitches",
-                f"{config.PITCH_COUNT} Pitches",
+                "ideas",
+                f"{len(ingredients)} Ideen",
                 lambda: self.ask(
                     config.WRITER_MODEL, "high", prompts.WRITERS_ROOM,
-                    prompts.pitch_request(
-                        config.PITCH_COUNT, self.state.get("ingredients"), brief.get("theme", ""), is_true, research, previous
-                    ),
+                    prompts.pitch_request(len(ingredients), ingredients, brief.get("theme", ""), is_true, research, previous),
                     Pitches,
                 ),
             )
         )
-        listing = pitches_markdown(pitches)
         verdict = PitchVerdict.model_validate(
             await self.checkpoint(
-                "verdict",
+                "choice",
                 "Auswahl",
-                lambda: self.ask(config.CRITIC_MODEL, "high", prompts.CRITIC_SYSTEM, prompts.verdict_request(listing), PitchVerdict),
+                lambda: self.ask(
+                    config.EDITOR_MODEL, "high", prompts.EDITOR_SYSTEM,
+                    prompts.verdict_request(pitches_markdown(pitches)), PitchVerdict,
+                ),
             )
         )
         chosen = pitches.pitches[min(max(verdict.chosen, 0), len(pitches.pitches) - 1)]
-        self.state.file("autorenraum.md").write_text(writers_room_markdown(pitches, verdict, is_true))
         print(f"Gewählt: „{chosen.title}“: {chosen.logline}")
 
-        draft = await self.checkpoint(
-            "draft",
-            "Erster Entwurf",
-            lambda: self.say(
-                config.WRITER_MODEL, "high", prompts.WRITERS_ROOM,
-                prompts.draft_request(pitch_markdown(chosen), verdict.improvements, is_true),
-            ),
+        script = await self.script(
+            "first_draft", "Drehbuch", prompts.script_request(pitch_markdown(chosen), verdict.keep_simple, is_true)
         )
-        notes = await self.checkpoint(
-            "notes",
-            "Script Doctor",
-            lambda: self.say(config.CRITIC_MODEL, "high", prompts.DOCTOR_SYSTEM, f"Give your notes on this screenplay:\n\n{draft}"),
+        report = ColdRead.model_validate(
+            await self.checkpoint(
+                "listening",
+                "Hörprobe",
+                lambda: self.ask(
+                    config.EDITOR_MODEL, "high", prompts.LISTENER_SYSTEM,
+                    prompts.listener_request(script.screenplay, script.spine), ColdRead,
+                ),
+            )
         )
-        script = await self.checkpoint(
-            "script",
-            "Überarbeitung",
-            lambda: self.say(config.WRITER_MODEL, "high", prompts.WRITERS_ROOM, prompts.revise_request(draft, notes)),
-        )
-        with self.state.file("autorenraum.md").open("a") as file:
-            file.write(f"\n## Erster Entwurf\n\n{draft}\n\n## Notizen des Script Doctors\n\n{notes}\n")
-
-        request = prompts.convert_request(script)
-        for attempt in range(3):
-            screenplay, cost = await self.ask(config.CONVERTER_MODEL, "medium", prompts.CONVERTER_SYSTEM, request, Screenplay)
-            self.state.add_cost("write", f"convert:{attempt}", cost)
-            problems = validate_screenplay(screenplay)
-            if not problems:
-                break
-            print("Umwandlung hat Fehler, neuer Versuch:", *problems, sep="\n- ")
-            request += "\n\nA previous conversion had these problems, fix them:\n" + "\n".join(problems)
-        else:
-            raise RuntimeError("Drehbuch ließ sich auch nach drei Versuchen nicht sauber umwandeln")
-        screenplay = screenplay.model_copy(update={"is_true": is_true})
+        if report.problems and not report.clear:
+            print("Hörprobe nicht bestanden:", *report.problems, sep="\n- ")
+            script = await self.script(
+                "revision", "Überarbeitung", prompts.revise_request(script.model_dump_json(indent=2), report)
+            )
+        screenplay = script.screenplay.model_copy(update={"is_true": is_true})
+        self.state.set("spine", script.spine.model_dump())
         self.state.set("screenplay", screenplay.model_dump())
         self.state.file("drehbuch.md").write_text(screenplay_markdown(screenplay))
         print(f"„{screenplay.title}“: {screenplay.logline}")
@@ -347,41 +409,67 @@ class Pipeline:
     async def design(self) -> None:
         screenplay = self.screenplay
         tasks = [
-            self.image(f"sheet:{c.id}", f"images/sheet-{c.id}.jpg", prompts.sheet_prompt(c), [], "1K", [])
+            self.image(f"sheet:{c.id}", f"images/sheet-{c.id}.jpg", prompts.sheet_prompt(c), [], "1K")
             for c in screenplay.characters
         ]
         tasks += [
-            self.image(f"plate:{l.id}", f"images/plate-{l.id}.jpg", prompts.plate_prompt(l), [], "1K", [])
+            self.image(f"plate:{l.id}", f"images/plate-{l.id}.jpg", prompts.plate_prompt(l), [], "1K")
             for l in screenplay.locations
         ]
         await gather_all(tasks, "design")
 
     async def frames(self) -> None:
+        scenes = zip(self.screenplay.scenes, self.direction.scenes)
+        await gather_all([self.scene_frames(s, scene, planned) for s, (scene, planned) in enumerate(scenes)], "frames")
+
+    async def scene_frames(self, s: int, scene: Scene, planned: SceneDirection) -> None:
         screenplay = self.screenplay
-        direction = self.direction
-        tasks = []
-        for s, (scene, planned) in enumerate(zip(screenplay.scenes, direction.scenes)):
-            location = next(l for l in screenplay.locations if l.id == scene.location)
-            for k, shot in enumerate(planned.shots):
-                ids = shot.visible_characters[: config.MAX_CHARACTERS_PER_IMAGE]
-                tasks.append(self.scene_image(f"keyframe:{s}:{k}", f"images/keyframe-{s:02}-{k:02}.jpg", shot.keyframe, scene, location, ids, "1K"))
-            for still in planned.stills:
-                others = [c for c in scene.characters if c != still.speaker]
-                ids = ([still.speaker] + others)[: config.MAX_CHARACTERS_PER_IMAGE]
-                tasks.append(self.scene_image(f"still:{s}:{still.speaker}", f"images/still-{s:02}-{still.speaker}.jpg", still.framing, scene, location, ids, "2K"))
-        await gather_all(tasks, "frames")
+        cast = {c.id: c for c in screenplay.characters}
+        location = next(l for l in screenplay.locations if l.id == scene.location)
+        shots = []
+        for k, shot in enumerate(planned.shots):
+            visible = [cast[c] for c in shot.visible_characters[: config.MAX_CHARACTERS_PER_IMAGE]]
+            description = (
+                prompts.master_description(shot.keyframe, planned.staging, visible)
+                if scene.kind == "dialogue"
+                else shot.keyframe
+            )
+            shots.append(
+                self.scene_image(f"keyframe:{s}:{k}", f"images/keyframe-{s:02}-{k:02}.jpg", description, scene, location, visible, "1K", None)
+            )
+        await gather_all(shots, f"frames, Szene {s}")
+        if not planned.stills:
+            return
+        master = self.state.file(self.state.artifact(f"keyframe:{s}:0")["path"])
+        await gather_all(
+            [
+                self.scene_image(
+                    f"still:{s}:{still.speaker}", f"images/still-{s:02}-{still.speaker}.jpg",
+                    prompts.still_description(still.framing, cast[still.speaker], planned.staging),
+                    scene, location, [cast[still.speaker]], "2K", master,
+                )
+                for still in planned.stills
+            ],
+            f"frames, Szene {s}",
+        )
 
     async def scene_image(
-        self, key: str, relative: str, description: str, scene: Scene, location: Location, character_ids: list[str], resolution: str
+        self, key: str, relative: str, description: str, scene: Scene, location: Location,
+        characters: list[Character], resolution: str, master: Path | None,
     ) -> None:
-        characters = [c for c in self.screenplay.characters if c.id in character_ids]
-        prompt = prompts.frame_prompt(description, scene, location, characters, config.STYLE)
-        references = [self.state.file(self.state.artifact(f"plate:{location.id}")["path"])]
+        prompt = prompts.frame_prompt(description, scene, location, characters, config.STYLE, master is not None)
+        plate = self.state.file(self.state.artifact(f"plate:{location.id}")["path"])
         sheets = [self.state.file(self.state.artifact(f"sheet:{c.id}")["path"]) for c in characters]
-        await self.image(key, relative, prompt, references + sheets, resolution, sheets)
+        references = ([master] if master else []) + [plate] + sheets
+        target = self.state.file(relative)
+        await self.image(
+            key, relative, prompt, references, resolution,
+            lambda: self.check(target, description, list(zip(characters, sheets)), key),
+        )
 
     async def image(
-        self, key: str, relative: str, prompt: str, references: list[Path], resolution: str, check_against: list[Path]
+        self, key: str, relative: str, prompt: str, references: list[Path], resolution: str,
+        verify: Callable[[], Awaitable[ImageCheck]] | None = None,
     ) -> None:
         if self.state.artifact(key):
             return
@@ -395,9 +483,9 @@ class Pipeline:
                     lambda: self.openrouter.image(attempt_prompt, references, resolution, target), f"Bild {key}"
                 )
             self.state.add_cost("images", f"{key}:{attempts}", cost)
-            if not check_against:
+            if not verify:
                 break
-            check = await self.check(target, attempt_prompt, check_against, key)
+            check = await verify()
             if check.ok:
                 issue = ""
                 break
@@ -408,14 +496,16 @@ class Pipeline:
         self.state.set_artifact(key, {"path": relative, "attempts": attempts, "issue": issue})
         print(f"Bild fertig: {key}")
 
-    async def check(self, candidate: Path, prompt: str, sheets: list[Path], key: str) -> ImageCheck:
+    async def check(self, candidate: Path, description: str, sheets: list[tuple[Character, Path]], key: str) -> ImageCheck:
         content: list[dict] = []
-        for sheet in sheets:
-            content += [{"type": "text", "text": "Character reference sheet:"}, claude_image(sheet)]
+        for character, sheet in sheets:
+            content += [{"type": "text", "text": f"Character reference sheet of {character.name}:"}, claude_image(sheet)]
+        if not sheets:
+            content.append({"type": "text", "text": "No people should be in this frame."})
         content += [
             {"type": "text", "text": "Candidate frame:"},
             claude_image(candidate),
-            {"type": "text", "text": f"Prompt of the candidate:\n{prompt}"},
+            {"type": "text", "text": f"Description of the frame:\n{description}"},
         ]
         result, cost = await self.ask(
             config.CHECKER_MODEL, "low", prompts.CHECKER_SYSTEM, content, ImageCheck, max_tokens=4000
@@ -449,10 +539,10 @@ class Pipeline:
             relative = f"video/shot-{s:02}-{k:02}.mp4"
             shot = direction.scenes[s].shots[k]
             if "job_id" not in artifact:
-                prompt = f"{shot.motion} {config.STYLE} {config.AMBIENCE_RULES} Ambience: {shot.ambience}."
                 keyframe = self.state.file(self.state.artifact(f"keyframe:{s}:{k}")["path"])
                 async with self.video_slots:
-                    artifact = {"job_id": await self.openrouter.submit_video(prompt, keyframe, plan[s][k])}
+                    job_id = await self.openrouter.submit_video(prompts.video_prompt(shot), keyframe, plan[s][k])
+                artifact = {"job_id": job_id}
                 self.state.set_artifact(key, artifact)
                 print(f"Video gestartet: Szene {s} Shot {k} ({plan[s][k]} s)")
             try:
@@ -477,24 +567,45 @@ def previous_loglines() -> list[str]:
 
 
 def pitch_markdown(pitch: Pitch) -> str:
-    return f"### {pitch.title}\n\n{pitch.logline}\n\n{pitch.story}\n\nWendung: {pitch.twist}\n\nWarum neu: {pitch.why_fresh}"
+    return f"### {pitch.title}\n\n{pitch.logline}\n\nRegel: {pitch.rule}\n\n{pitch.story}"
 
 
 def pitches_markdown(pitches: Pitches) -> str:
-    return "\n\n".join(f"## Pitch {n}\n\n{pitch_markdown(p)}" for n, p in enumerate(pitches.pitches))
+    return "\n\n".join(f"## Idee {n}\n\n{pitch_markdown(p)}" for n, p in enumerate(pitches.pitches))
 
 
-def writers_room_markdown(pitches: Pitches, verdict: PitchVerdict, is_true: bool) -> str:
-    scores = "\n".join(
-        f"- Pitch {s.index}: Originalität {s.originality}, Überraschung {s.surprise}, Wucht {s.emotional_punch}, "
-        f"Bilder {s.visual_potential}. {s.comment}"
-        for s in verdict.scores
-    )
+def spine_markdown(spine: Spine) -> str:
+    beats = "\n".join(f"{n + 1}. {beat}" for n, beat in enumerate(spine.beats))
+    return f"Regel: {spine.rule}\n\nAntrieb: {spine.want}\n\n{beats}\n\nEnde: {spine.ending}"
+
+
+def cold_read_markdown(report: ColdRead) -> str:
+    problems = "\n".join(f"- {p}" for p in report.problems) or "- keine"
     return (
-        f"# Autorenraum\n\nAuflösung am Ende: {'wahr' if is_true else 'falsch'}\n\n{pitches_markdown(pitches)}\n\n"
-        f"## Bewertung\n\n{scores}\n\nGewählt: Pitch {verdict.chosen}. {verdict.reason}\n\n"
-        f"Verbesserungen: {verdict.improvements}\n"
+        f"Bestanden: {'ja' if report.clear else 'nein'}\n\nVerstanden: {report.retelling}\n\n"
+        f"Regel: {report.rule}\n\nEnde: {report.ending}\n\nProbleme:\n{problems}"
     )
+
+
+def writers_room_markdown(state: EpisodeState) -> str:
+    parts = [f"# Autorenraum\n\nAuflösung am Ende: {'wahr' if state.get('is_true') else 'falsch'}"]
+    if ideas := state.get("ideas"):
+        parts.append(pitches_markdown(Pitches.model_validate(ideas)))
+    if choice := state.get("choice"):
+        verdict = PitchVerdict.model_validate(choice)
+        parts.append(f"## Auswahl\n\nGewählt: Idee {verdict.chosen}. {verdict.reason}\n\nWeglassen: {verdict.keep_simple}")
+    draft, revision = state.get("first_draft"), state.get("revision")
+    if draft:
+        parts.append(f"## Roter Faden\n\n{spine_markdown(Script.model_validate(revision or draft).spine)}")
+    if report := state.get("listening"):
+        parts.append(f"## Hörprobe\n\n{cold_read_markdown(ColdRead.model_validate(report))}")
+    if draft and revision:
+        before = Script.model_validate(draft)
+        parts.append(
+            f"## Entwurf vor der Überarbeitung\n\n{spine_markdown(before.spine)}\n\n"
+            f"{screenplay_markdown(before.screenplay)}"
+        )
+    return "\n\n".join(parts) + "\n"
 
 
 def screenplay_markdown(screenplay: Screenplay) -> str:

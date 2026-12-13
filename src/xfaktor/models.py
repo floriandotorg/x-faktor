@@ -3,32 +3,36 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Stored(BaseModel):
+    model_config = ConfigDict(extra="ignore")
 
 
-class Character(Strict):
+class Character(Stored):
     id: str = Field(description="Unique lowercase slug, e.g. 'maria'")
     name: str
     role: str = Field(description="Short description of who this person is in the story, in the story language")
     age: int
     gender: Literal["female", "male"]
     appearance: str = Field(
-        description="English. Face, hair, skin, build, ethnicity and distinctive features, written for an image model"
+        description="English. Face, hair, skin, build, ethnicity and distinctive features, written for an image "
+        "model. Clearly different from the other characters. No clothing, no props"
     )
-    wardrobe: str = Field(description="English. Default clothing in detail")
+    wardrobe: str = Field(
+        description="English. The one outfit this character wears in the whole episode, in detail. Clothing only: "
+        "no props and nothing held in the hands"
+    )
     voice: str = Field(
         description="English. Voice description for a voice generator: age, gender, timbre, pace, emotional tone"
     )
 
 
-class Location(Strict):
+class Location(Stored):
     id: str = Field(description="Unique lowercase slug")
     name: str
     look: str = Field(description="English. Visual description of the place, without people, for an image model")
 
 
-class Line(Strict):
+class Line(Stored):
     speaker: str = Field(description="Character id")
     text: str = Field(
         description="Exact spoken text in the story language with English ElevenLabs audio tags in square "
@@ -37,84 +41,137 @@ class Line(Strict):
     )
 
 
-class Scene(Strict):
+class Scene(Stored):
     kind: Literal["narration", "dialogue"]
     location: str = Field(description="Location id")
     time: str = Field(description="English. Time of day, weather and lighting mood")
-    characters: list[str] = Field(description="Ids of characters physically present in the scene")
-    wardrobe_notes: str = Field(description="English. Clothing changes for this scene, or empty string if default")
-    action: str = Field(description="What happens visually in this scene, in the story language")
+    characters: list[str] = Field(
+        description="Ids of every character who is physically present and seen in this scene. Nobody else appears"
+    )
+    action: str = Field(
+        description="What we see in this one place, in the story language: a few simple, concrete images for the "
+        "director. Nothing the audience needs in order to follow the story may exist only here"
+    )
     lines: list[Line] = Field(
-        description="Narration: exactly one line, a first-person past-tense voice-over by the narrating character. "
-        "Dialogue: two or more lines between characters present in the scene."
+        description="Narration: exactly one line, a first-person past-tense voice-over by the narrator. "
+        "Dialogue: two to six lines between characters present in the scene."
     )
 
 
-class Screenplay(Strict):
+class Screenplay(Stored):
     title: str
     logline: str
-    is_true: bool = Field(description="Playful verdict whether this story is presented as true at the end")
+    is_true: bool = Field(description="Whether this story is presented as true at the end, as given in the request")
     characters: list[Character]
     locations: list[Location]
     scenes: list[Scene]
 
 
-class Shot(Strict):
-    visible_characters: list[str] = Field(description="Character ids visible in the first frame")
-    keyframe: str = Field(description="English image prompt for the first frame: framing, subject, composition")
-    motion: str = Field(description="English. What moves during the shot and how the camera moves")
-    ambience: str = Field(description="English. Diegetic ambient sounds of the place, no music, no voices")
-
-
-class Still(Strict):
-    speaker: str = Field(description="Character id of the speaker")
-    framing: str = Field(
-        description="English image prompt for the speaker, who will be lip-synced: frontal or slight three-quarter "
-        "close-up or medium close-up, face large and sharp, mouth closed, listeners out of frame or only as a blurred "
-        "shoulder; describe expression and pose"
+class Spine(Stored):
+    rule: str = Field(
+        description="The one impossible thing and the single rule it follows, in one sentence. Story language"
+    )
+    want: str = Field(
+        description="What the protagonist wants and the flaw or wrong choice that drives the story. Story language"
+    )
+    beats: list[str] = Field(
+        description="Five to seven beats, one sentence each, story language. Every beat after the first begins "
+        "with the story language's word for 'therefore' or 'but' and is caused by the beat before it"
+    )
+    ending: str = Field(
+        description="The final turn, how it follows from the rule and from the protagonist's own choice, and "
+        "which earlier spoken lines prepare it. Story language"
     )
 
 
-class SceneDirection(Strict):
+class Script(Stored):
+    spine: Spine
+    screenplay: Screenplay
+
+
+class Pitch(Stored):
+    title: str
+    logline: str = Field(description="One surprising sentence in the story language")
+    rule: str = Field(description="The one impossible thing and the single rule it follows. Story language")
+    story: str = Field(
+        description="Four to six sentences from setup to ending, each following from the one before. Story language"
+    )
+
+
+class Pitches(Stored):
+    pitches: list[Pitch]
+
+
+class PitchVerdict(Stored):
+    chosen: int = Field(description="Index of the pitch to produce")
+    reason: str
+    keep_simple: str = Field(
+        description="What to leave out, merge or simplify so the chosen pitch stays one clear chain of cause and "
+        "effect in three to four minutes. No new plot ideas"
+    )
+
+
+class ColdRead(Stored):
+    retelling: str = Field(description="What happened and why, in four to six sentences, from the transcript alone")
+    rule: str = Field(description="The rule of the uncanny as a first-time listener would state it")
+    ending: str = Field(description="What the ending means, as understood from the transcript alone")
+    problems: list[str] = Field(
+        description="Concrete problems, each naming the scene and what a listener misses there. Empty if none"
+    )
+    clear: bool = Field(description="True only if a first-time listener can follow the whole story and its ending")
+
+
+class Shot(Stored):
+    visible_characters: list[str] = Field(
+        description="Ids of exactly the characters whose face or figure is in this frame. Empty for objects, "
+        "places and close-ups of hands or other details"
+    )
+    keyframe: str = Field(
+        description="English image prompt for one static frame: shot size, angle, one subject, composition. Only "
+        "what is visible in this frame"
+    )
+    motion: str = Field(
+        description="English. One small continuous movement that can last the whole clip without changing the "
+        "picture. The camera does not move"
+    )
+    ambience: str = Field(
+        description="English. Two or three continuous background sounds of what is visible, no music, no voices"
+    )
+
+
+class Position(Stored):
+    character: str = Field(description="Character id")
+    side: Literal["left", "right"] = Field(
+        description="Screen side this character keeps in every image of the scene"
+    )
+    placement: str = Field(
+        description="English. Where the character stands or sits, their posture and what is directly behind them"
+    )
+
+
+class Still(Stored):
+    speaker: str = Field(description="Character id of the speaker")
+    framing: str = Field(
+        description="English. Expression, posture and hands of the speaker, matching what they say in this scene. "
+        "Screen side, eyeline and background come from the staging"
+    )
+
+
+class SceneDirection(Stored):
+    staging: list[Position] = Field(
+        description="Narration: empty. Dialogue: one position per character present in the scene."
+    )
     shots: list[Shot] = Field(
-        description="Narration: exactly the requested number of b-roll shots. Dialogue: exactly one intro shot "
-        "showing the scene from a distance or from behind, without visible lip movement."
+        description="Narration: the b-roll shots in the order of the voice-over. Dialogue: exactly one master "
+        "shot showing every character in their position."
     )
     stills: list[Still] = Field(description="Narration: empty. Dialogue: exactly one still per distinct speaker.")
 
 
-class Direction(Strict):
+class Direction(Stored):
     scenes: list[SceneDirection]
 
 
-class ImageCheck(Strict):
+class ImageCheck(Stored):
     ok: bool
     issue: str = Field(description="Empty if ok, otherwise a short English correction for the image prompt")
-
-
-class Pitch(Strict):
-    title: str
-    logline: str = Field(description="One surprising sentence in the story language")
-    story: str = Field(description="Five to eight sentences: setup, escalation, twist, final image. Story language")
-    twist: str = Field(description="The twist in one or two sentences, story language")
-    why_fresh: str = Field(description="Why an audience will not see this coming, story language")
-
-
-class Pitches(Strict):
-    pitches: list[Pitch]
-
-
-class PitchScore(Strict):
-    index: int
-    originality: int = Field(description="1 to 10")
-    surprise: int = Field(description="1 to 10, how unguessable the twist is")
-    emotional_punch: int = Field(description="1 to 10")
-    visual_potential: int = Field(description="1 to 10, memorable images that work as stills and short b-roll")
-    comment: str
-
-
-class PitchVerdict(Strict):
-    scores: list[PitchScore]
-    chosen: int = Field(description="Index of the pitch to produce")
-    reason: str
-    improvements: str = Field(description="Concrete ideas to make the chosen pitch bolder and more surprising")

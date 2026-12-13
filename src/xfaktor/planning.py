@@ -3,7 +3,7 @@ import math
 TAIL_SECONDS = 0.5
 TARGET_SHOT_SECONDS = 6
 MIN_SHOT_SECONDS = 3
-MAX_SHOT_SECONDS = 15
+MAX_SHOT_SECONDS = 8
 
 
 def scene_seconds(audio_seconds: float) -> int:

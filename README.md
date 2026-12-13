@@ -6,14 +6,27 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 
 | Stufe | Was passiert | Modell |
 |---|---|---|
-| `write` | Autorenraum: 8 Pitches aus zufälligen Zutaten, Auswahl, Entwurf, Script Doctor, Überarbeitung, Umwandlung ins Produktionsformat. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 bewertet, Sonnet 5.5 wandelt um |
+| `write` | Autorenraum: 6 Ideen aus zufälligen Zutaten, Auswahl, Drehbuch mit rotem Faden, Hörprobe. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 wählt aus und hört Probe |
 | `voices` | Eine eigene Stimme pro Figur aus ihrer Beschreibung | ElevenLabs Voice Design |
 | `record` | Alle Zeilen sprechen, Längen messen | ElevenLabs Eleven v4 |
-| `direct` | Shot-Liste und Bild-/Video-Prompts passend zu den Längen | Claude Sonnet 5.5 |
+| `direct` | Shot-Liste, Bild-/Video-Prompts passend zu den Längen und feste Positionen für Dialoge | Claude Sonnet 5.5 |
 | `design` | Character Sheets und Ortsbilder als Referenzen | Nano Banana 3 (OpenRouter) |
-| `frames` | Keyframes für B-Roll und Standbilder für Dialoge, jeweils gegen die Character Sheets geprüft | Nano Banana 3, Sonnet 5.5 |
+| `frames` | Keyframes für B-Roll, pro Dialog eine Totale und daraus die Standbilder der Sprecher, alles geprüft | Nano Banana 3, Sonnet 5.5 |
 | `film` | B-Roll mit Atmo-Ton in 360p, vorher Kostenhochrechnung | Gemini Omni 1.2 Flash (OpenRouter) |
 | `render` | Schnitt in 1080p, Lip-Sync für Dialoge, Kamerafahrten, Ducking, Musik, Titel, Filmkorn, Lautheitsnorm | ffmpeg, talkinghead |
+
+### Wie eine Geschichte entsteht
+
+1. **Ideen:** Fable schreibt sechs kurze Pitches. Jeder nennt das eine Unmögliche und seine Regel.
+2. **Auswahl:** Opus wählt den Pitch, der einen starken Aufhänger hat und sich als eine Kette aus Ursache und Wirkung erzählen lässt. Es sagt, was wegfallen soll, und schlägt keine neuen Ideen vor.
+3. **Drehbuch:** Fable legt zuerst den roten Faden fest (Regel, Antrieb, fünf bis sieben Schritte mit „deshalb“ oder „aber“, Ende) und schreibt danach die Szenen direkt im Produktionsformat. Harte Vorgaben wie ein einziger Erzähler, Dialoge nur von Angesicht zu Angesicht und höchstens vier Figuren werden automatisch geprüft.
+4. **Hörprobe:** Opus bekommt nur das, was gesprochen wird, erzählt die Geschichte nach und vergleicht sie mit dem roten Faden. Bleibt etwas unklar, überarbeitet Fable genau einmal: klären, kürzen oder umstellen, nichts hinzufügen.
+
+### Wie Bilder und Videos entstehen
+
+- **B-Roll:** Jeder Clip ist ein Standbild, das sich leicht bewegt. Die Kamera steht fest, es gibt eine kleine, durchgehende Bewegung und keine abgeschlossenen Handlungen. Der Videoprompt verlangt ausdrücklich eine einzige Einstellung ohne Schnitt, weil Gemini Omni sonst von sich aus mehrere Einstellungen schneidet.
+- **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts steht. Zuerst entsteht die Totale, danach die Standbilder der Sprecher mit der Totale als Referenz. Jede Figur behält ihre Bildseite und schaut zur anderen.
+- **Auflösung:** `VIDEO_RESOLUTION` in `src/xfaktor/config.py` steht auf `360p`, der günstigsten Stufe. `720p` kostet das Dreifache und zeigt Gesichter und Hände deutlich sauberer.
 
 Jede Stufe speichert ihren Stand in `episodes/<id>/state.json`. Nach einem Abbruch macht `uv run xfaktor` dort weiter, ohne Fertiges erneut zu bezahlen.
 
@@ -71,7 +84,7 @@ uv run xfaktor cleanup-voices <id>
 ```
 
 - Die Länge (3 bis 4 Minuten) ergibt sich aus dem Drehbuch.
-- `--research` baut wahre Folgen auf echten Fällen auf, die per Websuche gefunden werden. Ob eine Folge am Ende als wahr oder falsch aufgelöst wird, entscheidet der Zufall vorab. Die Zutaten für die Pitches stehen in `src/xfaktor/ingredients.py`, die verbotenen Klischees in `src/xfaktor/prompts.py` (`CLICHES`). Beide Listen sollen mit der Zeit wachsen.
+- `--research` baut wahre Folgen auf echten Fällen auf, die per Websuche gefunden werden. Ob eine Folge am Ende als wahr oder falsch aufgelöst wird, entscheidet der Zufall vorab. Die Zutaten für die Ideen stehen in `src/xfaktor/ingredients.py`, die verbotenen Klischees in `src/xfaktor/prompts.py` (`CLICHES`). Beide Listen sollen mit der Zeit wachsen.
 - Ein Text hinter dem Befehl gibt Thema, Idee oder Vorgaben vor, auch als Pfad zu einer Textdatei. Mit Text startet immer eine neue Folge, ohne Text wird eine unfertige fortgesetzt.
 - `--stop-after write` hält nach dem Drehbuch (`episodes/<id>/drehbuch.md`) an. Der nächste Aufruf von `uv run xfaktor` macht weiter.
 - Vor den Videos werden die Gesamtkosten hochgerechnet und angezeigt.

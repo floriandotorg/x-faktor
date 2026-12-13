@@ -5,8 +5,7 @@ EPISODES_DIR = ROOT / "episodes"
 ASSETS_DIR = ROOT / "assets"
 
 WRITER_MODEL = "claude-fable-5-2"
-CRITIC_MODEL = "claude-opus-5-5"
-CONVERTER_MODEL = "claude-sonnet-5-5"
+EDITOR_MODEL = "claude-opus-5-5"
 RESEARCH_MODEL = "claude-sonnet-5-5"
 DIRECTOR_MODEL = "claude-sonnet-5-5"
 CHECKER_MODEL = "claude-sonnet-5-5"
@@ -25,8 +24,8 @@ CLAUDE_PRICES_USD_PER_MTOK = {
 }
 WEB_SEARCH_USD = 0.01
 WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 10}
-PITCH_COUNT = 8
-VIDEO_USD_PER_SECOND = 0.023172
+PITCH_COUNT = 6
+VIDEO_USD_PER_SECOND = {"360p": 0.023172, "720p": 0.069504, "1080p": 0.104256}[VIDEO_RESOLUTION]
 TTS_USD_PER_1K_CHARS = 0.08
 USD_PER_EUR = 1.15
 
@@ -39,10 +38,6 @@ MAX_CHARACTERS_PER_IMAGE = 4
 STYLE = (
     "Cinematic frame from a 1990s mystery TV drama, shot on 35mm film, practical lighting, "
     "slightly muted colors, photorealistic, 16:9 widescreen, no text, no subtitles, no letterboxing."
-)
-AMBIENCE_RULES = (
-    "Audio: only diegetic ambient sound of the location. Absolutely no music, no musical score, "
-    "no melodic drones, no singing, no speech, no voices."
 )
 
 VIDEO_SIZE = (1920, 1080)
