@@ -11,6 +11,7 @@ async def retry(
     attempts: int = 3,
     base_delay: float = 10.0,
     fatal: tuple[type[BaseException], ...] = (),
+    notify: Callable[[str], None] = print,
 ) -> T:
     for n in range(1, attempts + 1):
         try:
@@ -21,6 +22,6 @@ async def retry(
             if n == attempts:
                 raise
             delay = base_delay * 2 ** (n - 1)
-            print(f"{label}: Versuch {n} fehlgeschlagen ({error}). Neuer Versuch in {delay:.0f} s")
+            notify(f"{label}: Versuch {n} fehlgeschlagen ({error}). Neuer Versuch in {delay:.0f} s")
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")

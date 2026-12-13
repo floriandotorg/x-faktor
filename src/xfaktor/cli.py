@@ -13,8 +13,9 @@ from xfaktor import config
 from xfaktor.pipeline import STAGES, Pipeline, estimate_summary
 from xfaktor.planning import usd_to_eur
 from xfaktor.state import EpisodeState, latest_unfinished, unfinished
+from xfaktor.tui import LiveUI, create_ui
 
-COMMANDS = {"run", "new", "render", "redo", "status", "list", "cleanup-voices", "selftest", "-h", "--help"}
+COMMANDS = {"run", "new", "render", "redo", "status", "list", "cleanup-voices", "selftest", "demo", "-h", "--help"}
 
 
 def episode_state(episode: str | None) -> EpisodeState:
@@ -59,13 +60,21 @@ def create_episode(theme: str, research: bool, lipsync: bool) -> EpisodeState:
 
 
 async def run_pipeline(state: EpisodeState, args: argparse.Namespace) -> None:
-    pipeline = Pipeline(state)
+    ui = create_ui(state, stop_after=args.stop_after, plain=args.plain)
+    pipeline = Pipeline(state, ui=ui)
     try:
-        await pipeline.run(args.stop_after)
+        async with ui:
+            try:
+                await pipeline.run(args.stop_after)
+            finally:
+                await pipeline.close()
     except Exception as error:
         raise SystemExit(f"\nAbgebrochen: {error}\nEinfach erneut 'uv run xfaktor' aufrufen, dann geht es dort weiter.")
-    finally:
-        await pipeline.close()
+    if isinstance(ui, LiveUI):
+        if output := state.get("output"):
+            print(f"Fertige Folge: {state.file(output)}")
+        elif state.file("drehbuch.md").exists():
+            print(f"Drehbuch: {state.file('drehbuch.md')}")
 
 
 async def run(args: argparse.Namespace) -> None:
@@ -92,8 +101,17 @@ async def render(args: argparse.Namespace) -> None:
     from xfaktor.render import render_episode
 
     state = episode_state(args.episode)
-    output = await render_episode(state)
-    state.set("output", str(output.relative_to(state.directory)))
+    ui = create_ui(state, stop_after="render", start_stage="render", plain=args.plain)
+    async with ui:
+        ui.stage_start("render")
+        ui.substep("render", "scenes", "Szenenschnitt")
+        output = await render_episode(state, ui=ui)
+        state.set("output", str(output.relative_to(state.directory)))
+        ui.mark_voices_cleaned()
+        ui.stage_done("render")
+        ui.finish()
+    if isinstance(ui, LiveUI):
+        print(f"Fertige Folge: {output}")
 
 
 async def redo(args: argparse.Namespace) -> None:
@@ -149,6 +167,12 @@ async def selftest(args: argparse.Namespace) -> None:
     await run_selftest(args.checks or list(CHECKS))
 
 
+async def demo(_: argparse.Namespace) -> None:
+    from xfaktor.tui import run_demo
+
+    await run_demo()
+
+
 def add_run_options(command: argparse.ArgumentParser) -> None:
     command.add_argument("idea", nargs="?", help="Optional: Thema, Idee oder kurzer Text, auch ein Pfad zu einer Textdatei")
     command.add_argument("--theme", default="", help="Zusätzliche Vorgaben für eine neue Folge")
@@ -158,6 +182,7 @@ def add_run_options(command: argparse.ArgumentParser) -> None:
     command.add_argument("--no-lipsync", action="store_true", help="Dialogbilder ohne Lippenbewegung, nur Kamerafahrt")
     command.add_argument("--yes", action="store_true", help="Neue Folge ohne Rückfrage starten, auch wenn eine unfertig ist")
     command.add_argument("--stop-after", choices=STAGES, default="render", help="Nach dieser Stufe anhalten")
+    command.add_argument("--plain", action="store_true", help="Einfache Textausgabe ohne Live-Oberfläche")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -178,6 +203,7 @@ def parser() -> argparse.ArgumentParser:
 
     command = commands.add_parser("render", help="Nur das Video neu schneiden")
     command.add_argument("episode", nargs="?")
+    command.add_argument("--plain", action="store_true", help="Einfache Textausgabe ohne Live-Oberfläche")
     command.set_defaults(handler=render)
 
     command = commands.add_parser("redo", help="Teile verwerfen, damit sie neu erzeugt werden")
@@ -199,6 +225,9 @@ def parser() -> argparse.ArgumentParser:
     command = commands.add_parser("selftest", help="APIs mit minimalen Kosten prüfen")
     command.add_argument("checks", nargs="*", choices=["elevenlabs", "claude", "openrouter"])
     command.set_defaults(handler=selftest)
+
+    command = commands.add_parser("demo", help="Live-Vorschau der Produktionsoberfläche ohne API-Aufrufe")
+    command.set_defaults(handler=demo)
     return root
 
 

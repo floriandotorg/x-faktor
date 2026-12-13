@@ -21,6 +21,7 @@ from xfaktor.openrouter import OpenRouter
 from xfaktor.planning import estimate_video_seconds, fit_shots, shot_count_range, shot_durations, usd_to_eur
 from xfaktor.retry import retry
 from xfaktor.state import EpisodeState
+from xfaktor.tui import NullUI, ProductionUI
 
 STAGES = ["write", "voices", "record", "direct", "design", "frames", "film", "render"]
 
@@ -150,18 +151,23 @@ def normalize_direction(
     return Direction(scenes=scenes), plan
 
 
-async def gather_all(tasks: list[Awaitable[None]], label: str) -> None:
+async def gather_all(tasks: list[Awaitable[None]], label: str, ui: ProductionUI | None = None) -> None:
     results = await asyncio.gather(*tasks, return_exceptions=True)
     errors = [r for r in results if isinstance(r, BaseException)]
     for error in errors:
-        print(f"FEHLER ({label}): {error}")
+        message = f"FEHLER ({label}): {error}"
+        if ui is not None:
+            ui.log(message, kind="warn")
+        else:
+            print(message)
     if errors:
         raise RuntimeError(f"{len(errors)} Fehler in Stufe '{label}'")
 
 
 class Pipeline:
-    def __init__(self, state: EpisodeState) -> None:
+    def __init__(self, state: EpisodeState, ui: ProductionUI | None = None) -> None:
         self.state = state
+        self._ui = ui
         self.claude = Claude()
         self.openrouter = OpenRouter()
         self.elevenlabs = ElevenLabs()
@@ -171,6 +177,14 @@ class Pipeline:
         self.stop_after = STAGES[-1]
         self.paid_tasks: list[asyncio.Task] = []
         self.lipsync_tasks: list[asyncio.Task] = []
+
+    @property
+    def ui(self) -> ProductionUI:
+        current = getattr(self, "_ui", None)
+        if current is None:
+            current = NullUI(getattr(self, "state", None))
+            self._ui = current
+        return current
 
     async def close(self) -> None:
         for task in self.lipsync_tasks:
@@ -192,6 +206,8 @@ class Pipeline:
 
     async def run(self, stop_after: str) -> None:
         self.stop_after = stop_after
+        self.ui.tracker.stop_after = stop_after
+        self.ui.sync()
         steps: dict[str, Callable[[], Awaitable[None]]] = {
             "write": self.write,
             "voices": self.voices,
@@ -202,24 +218,44 @@ class Pipeline:
             "film": self.film,
             "render": self.render,
         }
+
+        async def run_ahead(name: str, action: Callable[[], Awaitable[None]]) -> None:
+            self.ui.stage_start(name)
+            await action()
+            self.ui.stage_done(name)
+
         ahead: dict[str, asyncio.Task] = {}
         for stage in STAGES:
-            print(f"\n== {stage} ==")
-            await (ahead.pop(stage) if stage in ahead else steps[stage]())
+            if stage in ahead:
+                self.ui.stage_foreground(stage)
+                await ahead.pop(stage)
+            else:
+                self.ui.stage_start(stage)
+                await steps[stage]()
+            self.ui.stage_done(stage)
             if stage == "write" and self.reaches("design"):
-                print("Character Sheets und Ortsbilder entstehen parallel zu Stimmen und Regie")
-                ahead["design"] = asyncio.create_task(self.design())
+                self.ui.log(
+                    "Character Sheets und Ortsbilder entstehen parallel zu Stimmen und Regie",
+                    kind="info",
+                )
+                ahead["design"] = asyncio.create_task(run_ahead("design", steps["design"]))
                 self.paid_tasks.append(ahead["design"])
-            print(f"Kosten bisher: {self.state.total_usd:.2f} $ ({usd_to_eur(self.state.total_usd, config.USD_PER_EUR):.2f} €)")
             if stage == stop_after:
-                print("Angehalten. Weiter mit: uv run xfaktor")
+                self.ui.finish()
+                if stage != STAGES[-1]:
+                    self.ui.log("Angehalten. Weiter mit: uv run xfaktor", kind="milestone")
                 return
+        self.ui.finish()
+
+    def _retry_notify(self, message: str) -> None:
+        self.ui.log(message, kind="retry")
 
     async def say(self, model: str, effort: str, system: str, content: str, tools: list[dict] | None = None):
         return await retry(
             lambda: self.claude.text(model, effort, system, content, tools),
             f"Claude {model}",
             fatal=(RefusalError,),
+            notify=self._retry_notify,
         )
 
     async def ask(self, model: str, effort: str, system: str, content, output, max_tokens: int = 64000):
@@ -227,47 +263,72 @@ class Pipeline:
             lambda: self.claude.structured(model, effort, system, content, output, max_tokens),
             f"Claude {model}",
             fatal=(RefusalError,),
+            notify=self._retry_notify,
         )
 
     async def render(self) -> None:
         from xfaktor.render import render_episode
 
         if self.lipsync_tasks:
-            print("Warte auf Lip-Sync ...")
+            if any(not task.done() for task in self.lipsync_tasks):
+                self.ui.substep("render", "wait_lipsync", "Warte auf Lip-Sync")
+                self.ui.log("Warte auf Lip-Sync ...", kind="info")
             await asyncio.gather(*self.lipsync_tasks)
-        output = await render_episode(self.state)
+        self.ui.substep("render", "scenes", "Szenenschnitt")
+        output = await render_episode(self.state, ui=self.ui)
         self.state.set("output", str(output.relative_to(self.state.directory)))
+        self.ui.substep("render", "cleanup", "Stimmen aufräumen")
         try:
-            print(f"{await delete_voices(self.state, self.elevenlabs)} Stimmen bei ElevenLabs gelöscht")
+            deleted = await delete_voices(self.state, self.elevenlabs)
+            self.ui.mark_voices_cleaned()
+            self.ui.log(f"{deleted} Stimmen bei ElevenLabs gelöscht", kind="done")
         except Exception as error:
-            print(f"Stimmen nicht gelöscht ({error}). Nachholen: uv run xfaktor cleanup-voices {self.state.directory.name}")
+            self.ui.log(
+                f"Stimmen nicht gelöscht ({error}). Nachholen: uv run xfaktor cleanup-voices {self.state.directory.name}",
+                kind="warn",
+            )
 
     async def checkpoint(self, key: str, label: str, produce: Callable[[], Awaitable[tuple[Any, float]]]) -> Any:
         if (saved := self.state.get(key)) is not None:
+            self.ui.sync()
             return saved
-        print(f"{label} ...")
-        value, cost = await produce()
+        self.ui.substep("write", key, label)
+        worker_id = f"write:{key}"
+        self.ui.worker_start(worker_id, "write", label, "Autorenraum", pool="llm")
+        try:
+            value, cost = await produce()
+        finally:
+            self.ui.worker_done(worker_id)
         stored = value.model_dump() if isinstance(value, BaseModel) else value
         self.state.add_cost("write", key, cost)
         self.state.set(key, stored)
+        self.ui.item_done("write", key)
         return stored
 
     async def script(self, key: str, label: str, request: str) -> Script:
         if (saved := self.state.get(key)) is not None:
+            self.ui.sync()
             return Script.model_validate(saved)
-        print(f"{label} ...")
-        for attempt in range(SCRIPT_ATTEMPTS):
-            script, cost = await self.ask(config.WRITER_MODEL, "high", prompts.WRITERS_ROOM, request, Script)
-            self.state.add_cost("write", f"{key}:{attempt}", cost)
+        self.ui.substep("write", key, label)
+        worker_id = f"write:{key}"
+        broken: list[str] = []
+        for n in range(SCRIPT_ATTEMPTS):
+            self.ui.worker_start(worker_id, "write", label, f"Fable 5.2 · Versuch {n + 1}/{SCRIPT_ATTEMPTS}", pool="llm")
+            try:
+                script, cost = await self.ask(config.WRITER_MODEL, "high", prompts.WRITERS_ROOM, request, Script)
+            finally:
+                self.ui.worker_done(worker_id)
+            self.state.add_cost("write", f"{key}:{n}", cost)
             broken = validate_screenplay(script.screenplay)
             problems = broken + validate_format(script.screenplay)
             if not problems:
                 break
-            print("Drehbuch verletzt Vorgaben:", *problems, sep="\n- ")
+            self.ui.log(f"Drehbuch verletzt Vorgaben: {'; '.join(problems[:2])}", kind="retry")
             request = prompts.fix_request(script.model_dump_json(indent=2), problems)
         if broken:
             raise RuntimeError("Drehbuch ist auch nach drei Versuchen nicht produzierbar")
         self.state.set(key, script.model_dump())
+        self.ui.item_done("write", key)
         return script
 
     async def write(self) -> None:
@@ -287,6 +348,7 @@ class Pipeline:
         if self.state.get("ingredients") is None:
             self.state.set("ingredients", draw(config.PITCH_COUNT, rng))
         ingredients = self.state.get("ingredients")
+        self.ui.sync()
         previous = previous_loglines()
 
         research = ""
@@ -322,7 +384,8 @@ class Pipeline:
             )
         )
         chosen = pitches.pitches[min(max(verdict.chosen, 0), len(pitches.pitches) - 1)]
-        print(f"Gewählt: „{chosen.title}“: {chosen.logline}")
+        self.ui.sync()
+        self.ui.log(f"Gewählt: „{chosen.title}“: {chosen.logline}", kind="milestone")
 
         script = await self.script(
             "first_draft", "Drehbuch", prompts.script_request(pitch_markdown(chosen), verdict.keep_simple, is_true)
@@ -338,7 +401,8 @@ class Pipeline:
             )
         )
         if report.problems and not report.clear:
-            print("Hörprobe nicht bestanden:", *report.problems, sep="\n- ")
+            self.ui.mark_revision_needed()
+            self.ui.log(f"Hörprobe nicht bestanden: {'; '.join(report.problems[:2])}", kind="retry")
             script = await self.script(
                 "revision", "Überarbeitung", prompts.revise_request(script.model_dump_json(indent=2), report)
             )
@@ -346,7 +410,8 @@ class Pipeline:
         self.state.set("spine", script.spine.model_dump())
         self.state.set("screenplay", screenplay.model_dump())
         self.state.file("drehbuch.md").write_text(screenplay_markdown(screenplay))
-        print(f"„{screenplay.title}“: {screenplay.logline}")
+        self.ui.sync()
+        self.ui.log(f"„{screenplay.title}“: {screenplay.logline}", kind="milestone")
 
     async def voices(self) -> None:
         screenplay = self.screenplay
@@ -358,23 +423,30 @@ class Pipeline:
             character = next(c for c in screenplay.characters if c.id == character_id)
             spoken = " ".join(l.text for scene in screenplay.scenes for l in scene.lines if l.speaker == character_id)
             sample = re.sub(r"\s+", " ", AUDIO_TAG.sub("", spoken)).strip()
-            voice_id = await retry(
-                lambda: self.elevenlabs.design_voice(
-                    name=f"xfaktor {self.state.directory.name} {character.name}",
-                    description=f"{character.voice} Native {config.LANGUAGE} speaker without accent.",
-                    sample_text=sample,
-                    labels={"project": "xfaktor", "episode": self.state.directory.name},
-                ),
-                f"Stimme {character.name}",
-                fatal=(BlockedError,),
-            )
+            self.ui.worker_start(key, "voices", f"Stimme: {character.name}", "ElevenLabs Voice Design", pool="voice")
+            try:
+                voice_id = await retry(
+                    lambda: self.elevenlabs.design_voice(
+                        name=f"xfaktor {self.state.directory.name} {character.name}",
+                        description=f"{character.voice} Native {config.LANGUAGE} speaker without accent.",
+                        sample_text=sample,
+                        labels={"project": "xfaktor", "episode": self.state.directory.name},
+                    ),
+                    f"Stimme {character.name}",
+                    fatal=(BlockedError,),
+                    notify=self._retry_notify,
+                )
+            finally:
+                self.ui.worker_done(key)
             self.state.set_artifact(key, {"voice_id": voice_id})
-            print(f"Stimme für {character.name} angelegt")
+            self.ui.item_done("voices", key)
+            self.ui.log(f"Stimme für {character.name} angelegt", kind="done")
 
-        await gather_all([design(c) for c in speakers_to_record(screenplay, self.state)], "voices")
+        await gather_all([design(c) for c in speakers_to_record(screenplay, self.state)], "voices", ui=self.ui)
 
     async def record(self) -> None:
         screenplay = self.screenplay
+        names = {c.id: c.name for c in screenplay.characters}
 
         async def speak(s: int, n: int) -> None:
             key = f"line:{s}:{n}"
@@ -383,25 +455,36 @@ class Pipeline:
             lines = screenplay.scenes[s].lines
             line = lines[n]
             relative = f"audio/line-{s:02}-{n:02}.mp3"
+            speaker_name = names.get(line.speaker, line.speaker)
             async with self.voice_slots:
-                cost = await retry(
-                    lambda: self.elevenlabs.speak(
-                        self.state.artifact(f"voice:{line.speaker}")["voice_id"],
-                        line.text,
-                        lines[n - 1].text if n > 0 else "",
-                        lines[n + 1].text if n + 1 < len(lines) else "",
-                        self.state.file(relative),
-                    ),
-                    f"Zeile {s}:{n}",
+                self.ui.worker_start(
+                    key, "record", f"Szene {s + 1} Zeile {n + 1}", f"{speaker_name} · Eleven v4", pool="voice"
                 )
+                try:
+                    cost = await retry(
+                        lambda: self.elevenlabs.speak(
+                            self.state.artifact(f"voice:{line.speaker}")["voice_id"],
+                            line.text,
+                            lines[n - 1].text if n > 0 else "",
+                            lines[n + 1].text if n + 1 < len(lines) else "",
+                            self.state.file(relative),
+                        ),
+                        f"Zeile {s}:{n}",
+                        notify=self._retry_notify,
+                    )
+                finally:
+                    self.ui.worker_done(key)
             self.state.add_cost("record", key, cost)
             self.state.set_artifact(key, {"path": relative, "duration": await duration(self.state.file(relative))})
+            self.ui.item_done("record", key)
 
         await gather_all(
-            [speak(s, n) for s, scene in enumerate(screenplay.scenes) for n in range(len(scene.lines))], "record"
+            [speak(s, n) for s, scene in enumerate(screenplay.scenes) for n in range(len(scene.lines))],
+            "record",
+            ui=self.ui,
         )
         seconds = sum(a["duration"] for k, a in self.state.data["artifacts"].items() if k.startswith("line:"))
-        print(f"Gesprochene Zeit: {seconds / 60:.1f} min")
+        self.ui.log(f"Gesprochene Zeit: {seconds / 60:.1f} min", kind="milestone")
 
     def narration_audio(self) -> dict[int, float]:
         return {
@@ -415,24 +498,34 @@ class Pipeline:
 
     async def direct(self) -> None:
         if self.state.get("direction"):
+            self.ui.sync()
             return
         screenplay = self.screenplay
         audio = self.narration_audio()
         suggested = {s: len(shot_durations(seconds)) for s, seconds in audio.items()}
         request = prompts.director_request(screenplay, suggested)
-        for attempt in range(3):
-            direction, cost = await self.ask(config.DIRECTOR_MODEL, "medium", prompts.DIRECTOR_SYSTEM, request, Direction)
-            self.state.add_cost("direct", f"direction:{attempt}", cost)
+        self.ui.substep("direct", "direction", "Shot-Liste & Staging")
+        for n in range(3):
+            self.ui.worker_start("direct:plan", "direct", "Regieplan", f"Sonnet 5.5 · Versuch {n + 1}/3", pool="llm")
+            try:
+                direction, cost = await self.ask(config.DIRECTOR_MODEL, "medium", prompts.DIRECTOR_SYSTEM, request, Direction)
+            finally:
+                self.ui.worker_done("direct:plan")
+            self.state.add_cost("direct", f"direction:{n}", cost)
             problems = validate_direction(direction, screenplay, audio)
             if not problems:
                 break
-            print("Regieplan hat Fehler, neuer Versuch:", *problems, sep="\n- ")
+            self.ui.log(f"Regieplan-Korrektur: {'; '.join(problems[:2])}", kind="retry")
             request += "\n\nA previous attempt had these problems, avoid them:\n" + "\n".join(problems)
         else:
             raise RuntimeError("Regieplan ist auch nach drei Versuchen fehlerhaft")
         direction, plan = normalize_direction(direction, screenplay, audio, config.INTRO_SHOT_SECONDS)
         self.state.set("shot_plan", {str(s): d for s, d in plan.items()})
         self.state.set("direction", direction.model_dump())
+        self.ui.sync()
+        clips = sum(len(d) for d in plan.values())
+        secs = sum(sum(d) for d in plan.values())
+        self.ui.log(f"Regieplan fertig: {clips} Einstellungen ({secs}s Video)", kind="milestone")
 
     async def design(self) -> None:
         screenplay = self.screenplay
@@ -444,11 +537,11 @@ class Pipeline:
             self.image(f"plate:{l.id}", f"images/plate-{l.id}.jpg", prompts.plate_prompt(l), [], "1K")
             for l in screenplay.locations
         ]
-        await gather_all(tasks, "design")
+        await gather_all(tasks, "design", ui=self.ui)
 
     async def frames(self) -> None:
         scenes = zip(self.screenplay.scenes, self.direction.scenes)
-        await gather_all([self.scene_frames(s, scene, planned) for s, (scene, planned) in enumerate(scenes)], "frames")
+        await gather_all([self.scene_frames(s, scene, planned) for s, (scene, planned) in enumerate(scenes)], "frames", ui=self.ui)
 
     async def scene_frames(self, s: int, scene: Scene, planned: SceneDirection) -> None:
         screenplay = self.screenplay
@@ -465,7 +558,7 @@ class Pipeline:
             shots.append(
                 self.scene_image(f"keyframe:{s}:{k}", f"images/keyframe-{s:02}-{k:02}.jpg", description, scene, location, visible, "1K", None)
             )
-        await gather_all(shots, f"frames, Szene {s}")
+        await gather_all(shots, f"frames, Szene {s}", ui=self.ui)
         if not planned.stills:
             return
         master = self.state.file(self.state.artifact(f"keyframe:{s}:0")["path"])
@@ -479,11 +572,14 @@ class Pipeline:
                 for still in planned.stills
             ],
             f"frames, Szene {s}",
+            ui=self.ui,
         )
         if self.reaches("render"):
             from xfaktor.render import lipsync_scene
 
-            self.lipsync_tasks.append(asyncio.create_task(lipsync_scene(self.state, s, scene)))
+            if self.ui.tracker.tracks["lipsync"].enabled:
+                self.ui.stage_start("lipsync")
+            self.lipsync_tasks.append(asyncio.create_task(lipsync_scene(self.state, s, scene, ui=self.ui)))
 
     async def scene_image(
         self, key: str, relative: str, description: str, scene: Scene, location: Location,
@@ -505,28 +601,41 @@ class Pipeline:
     ) -> None:
         if self.state.artifact(key):
             return
+        stage_name = "design" if key.startswith(("sheet:", "plate:")) else "frames"
         target = self.state.file(relative)
         issue = ""
         attempts = 0
-        for attempts in range(1, config.MAX_IMAGE_ATTEMPTS + 1):
+        for n in range(1, config.MAX_IMAGE_ATTEMPTS + 1):
+            attempts = n
             attempt_prompt = f"{prompt} Correction: {issue}" if issue else prompt
+            detail = f"Versuch {n}/{config.MAX_IMAGE_ATTEMPTS} · {resolution}" if n > 1 else f"Generiere {resolution}"
             async with self.image_slots:
-                cost = await retry(
-                    lambda: self.openrouter.image(attempt_prompt, references, resolution, target), f"Bild {key}"
-                )
-            self.state.add_cost("images", f"{key}:{attempts}", cost)
+                self.ui.worker_start(f"img:{key}", stage_name, key, detail, pool="image")
+                try:
+                    cost = await retry(
+                        lambda: self.openrouter.image(attempt_prompt, references, resolution, target),
+                        f"Bild {key}",
+                        notify=self._retry_notify,
+                    )
+                finally:
+                    self.ui.worker_done(f"img:{key}")
+            self.state.add_cost("images", f"{key}:{n}", cost)
             if not verify:
                 break
-            check = await verify()
+            self.ui.worker_start(f"chk:{key}", stage_name, key, f"Bildprüfung {n} · Sonnet", pool="check")
+            try:
+                check = await verify()
+            finally:
+                self.ui.worker_done(f"chk:{key}")
             if check.ok:
                 issue = ""
                 break
             issue = check.issue
-            print(f"Bildprüfung {key} Versuch {attempts}: {issue}")
+            self.ui.log(f"Bildprüfung {key} Versuch {n}: {issue}", kind="retry")
         if issue:
-            print(f"WARNUNG: {key} nach {attempts} Versuchen nicht einwandfrei, wird trotzdem verwendet")
+            self.ui.log(f"WARNUNG: {key} nach {attempts} Versuchen nicht einwandfrei, wird trotzdem verwendet", kind="warn")
         self.state.set_artifact(key, {"path": relative, "attempts": attempts, "issue": issue})
-        print(f"Bild fertig: {key}")
+        self.ui.item_done(stage_name, key)
 
     async def check(self, candidate: Path, description: str, sheets: list[tuple[Character, Path]], key: str) -> ImageCheck:
         content: list[dict] = []
@@ -556,12 +665,12 @@ class Pipeline:
         return self.state.total_usd + missing * config.VIDEO_USD_PER_SECOND
 
     async def film(self) -> None:
-        print(f"Hochrechnung inklusive Videos: {usd_to_eur(self.projected_usd(), config.USD_PER_EUR):.2f} €")
+        self.ui.log(f"Hochrechnung inklusive Videos: {usd_to_eur(self.projected_usd(), config.USD_PER_EUR):.2f} €", kind="milestone")
         direction = self.direction
         plan = self.shot_plan()
 
         async def shoot(s: int, k: int) -> None:
-            await retry(lambda: shoot_once(s, k), f"Video {s}:{k}", base_delay=20)
+            await retry(lambda: shoot_once(s, k), f"Video {s}:{k}", base_delay=20, notify=self._retry_notify)
 
         async def shoot_once(s: int, k: int) -> None:
             key = f"video:{s}:{k}"
@@ -570,23 +679,33 @@ class Pipeline:
                 return
             relative = f"video/shot-{s:02}-{k:02}.mp4"
             shot = direction.scenes[s].shots[k]
+            label = f"Szene {s + 1} Shot {k + 1}"
             if "job_id" not in artifact:
                 keyframe = self.state.file(self.state.artifact(f"keyframe:{s}:{k}")["path"])
                 async with self.video_slots:
-                    job_id = await self.openrouter.submit_video(prompts.video_prompt(shot), keyframe, plan[s][k])
+                    self.ui.worker_start(key, "film", label, f"Sende Auftrag ({plan[s][k]}s)", pool="video")
+                    try:
+                        job_id = await self.openrouter.submit_video(prompts.video_prompt(shot), keyframe, plan[s][k])
+                    finally:
+                        self.ui.worker_done(key)
                 artifact = {"job_id": job_id}
                 self.state.set_artifact(key, artifact)
-                print(f"Video gestartet: Szene {s} Shot {k} ({plan[s][k]} s)")
+                self.ui.sync()
+            self.ui.worker_start(f"poll:{key}", "film", label, f"Dreht in Cloud ({plan[s][k]}s)", pool="cloud_video")
             try:
                 cost = await self.openrouter.wait_for_video(artifact["job_id"], self.state.file(relative))
             except RuntimeError:
                 self.state.forget(key)
+                self.ui.sync()
                 raise
+            finally:
+                self.ui.worker_done(f"poll:{key}")
             self.state.add_cost("film", key, cost)
             self.state.set_artifact(key, {**artifact, "path": relative})
-            print(f"Video fertig: Szene {s} Shot {k}")
+            self.ui.item_done("film", key)
 
-        await gather_all([shoot(s, k) for s, durations in plan.items() for k in range(len(durations))], "film")
+        await gather_all([shoot(s, k) for s, durations in plan.items() for k in range(len(durations))], "film", ui=self.ui)
+        self.ui.log("Alle B-Roll-Videos fertig geladen", kind="done")
 
 
 def speakers_to_record(screenplay: Screenplay, state: EpisodeState) -> list[str]:

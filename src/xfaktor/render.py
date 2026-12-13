@@ -10,6 +10,7 @@ from xfaktor import config
 from xfaktor.media import duration, run
 from xfaktor.models import Scene, Screenplay
 from xfaktor.state import EpisodeState
+from xfaktor.tui import ProductionUI
 
 W, H = config.VIDEO_SIZE
 VIDEO_OUT = ["-c:v", "libx264", "-preset", "medium", "-crf", "14", "-pix_fmt", "yuv420p", "-r", str(config.FPS)]
@@ -131,28 +132,53 @@ async def narration_scene(clips: list[tuple[Path, int]], voice: Path, work: Path
     await ffmpeg("-i", str(raw), "-i", str(voice), "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *VIDEO_OUT, *AUDIO_OUT, str(target))
 
 
-async def talking_video(image: Path, voice: Path, seconds: float, cache: Path) -> bool:
+async def talking_video(
+    image: Path,
+    voice: Path,
+    seconds: float,
+    cache: Path,
+    ui: ProductionUI | None = None,
+    worker_key: str = "",
+) -> bool:
     failed = cache.with_suffix(".failed")
     if cache.exists() and cache.stat().st_size > 0:
+        if ui is not None:
+            ui.item_done("lipsync", worker_key)
         return True
     if failed.exists() or not shutil.which(config.TALKINGHEAD):
+        if ui is not None:
+            ui.item_done("lipsync", worker_key)
         return False
     cache.parent.mkdir(parents=True, exist_ok=True)
     padded = cache.with_suffix(".wav")
     partial = cache.with_name(f"{cache.stem}.partial{cache.suffix}")
     delay = int(VOICE_DELAY * 1000)
     await ffmpeg("-i", str(voice), "-af", f"adelay={delay}:all=1,apad=whole_dur={seconds}", "-ac", "1", "-ar", "44100", str(padded))
+    worker_id = worker_key or f"lipsync:{cache.stem}"
     try:
         async with TALKINGHEAD_SLOTS:
-            await run(config.TALKINGHEAD, str(image), str(padded), "-o", str(partial))
+            if ui is not None:
+                ui.worker_start(worker_id, "lipsync", f"Lip-Sync {cache.stem}", f"{seconds:.1f}s · talkinghead", pool="lipsync")
+            try:
+                await run(config.TALKINGHEAD, str(image), str(padded), "-o", str(partial))
+            finally:
+                if ui is not None:
+                    ui.worker_done(worker_id)
         partial.replace(cache)
     except RuntimeError as error:
         failed.write_text(str(error))
-        print(f"Lip-Sync für {image.name} nicht möglich, nehme Kamerafahrt")
+        message = f"Lip-Sync für {image.name} nicht möglich, nehme Kamerafahrt"
+        if ui is not None:
+            ui.item_done("lipsync", worker_key)
+            ui.log(message, kind="warn")
+        else:
+            print(message)
         return False
     finally:
         padded.unlink(missing_ok=True)
         partial.unlink(missing_ok=True)
+    if ui is not None:
+        ui.item_done("lipsync", worker_key)
     return True
 
 
@@ -175,14 +201,29 @@ def dialogue_lines(state: EpisodeState, s: int, scene: Scene) -> list[tuple[Path
     ]
 
 
-async def lipsync_scene(state: EpisodeState, s: int, scene: Scene) -> list[Path | None]:
+async def lipsync_scene(
+    state: EpisodeState,
+    s: int,
+    scene: Scene,
+    ui: ProductionUI | None = None,
+) -> list[Path | None]:
     lines = dialogue_lines(state, s, scene)
     directory = lipsync_directory(state)
     if directory is None:
         return [None] * len(lines)
     caches = [directory / f"scene-{s:02}-line{n}.mp4" for n in range(len(lines))]
     synced = await asyncio.gather(
-        *(talking_video(still, voice, line_seconds(seconds), cache) for (still, voice, seconds), cache in zip(lines, caches))
+        *(
+            talking_video(
+                still,
+                voice,
+                line_seconds(seconds),
+                cache,
+                ui=ui,
+                worker_key=f"lipsync:{s}:{n}",
+            )
+            for n, ((still, voice, seconds), cache) in enumerate(zip(lines, caches))
+        )
     )
     return [cache if ok else None for cache, ok in zip(caches, synced)]
 
@@ -283,7 +324,7 @@ def file_name(title: str) -> str:
     return re.sub(r"[^\w\- ]", "", title).strip().replace(" ", "-").lower() or "episode"
 
 
-async def render_episode(state: EpisodeState) -> Path:
+async def render_episode(state: EpisodeState, ui: ProductionUI | None = None) -> Path:
     screenplay = Screenplay.model_validate(state.get("screenplay"))
     plan = {int(s): durations for s, durations in state.get("shot_plan").items()}
     direction = state.get("direction")
@@ -291,27 +332,43 @@ async def render_episode(state: EpisodeState) -> Path:
     work.mkdir(exist_ok=True)
     slots = asyncio.Semaphore(3)
     if lipsync_directory(state) and not shutil.which(config.TALKINGHEAD):
-        print("Hinweis: talkinghead ist nicht installiert, Dialoge bekommen nur Kamerafahrten (siehe README)")
+        hint = "Hinweis: talkinghead ist nicht installiert, Dialoge bekommen nur Kamerafahrten (siehe README)"
+        if ui is not None:
+            ui.log(hint, kind="warn")
+        else:
+            print(hint)
 
     async def scene(s: int) -> Path:
         target = work / f"scene-{s:02}.mp4"
         item = screenplay.scenes[s]
-        talking = await lipsync_scene(state, s, item) if item.kind == "dialogue" else []
+        talking = await lipsync_scene(state, s, item, ui=ui) if item.kind == "dialogue" else []
         async with slots:
-            if item.kind == "narration":
-                clips = [(state.file(state.artifact(f"video:{s}:{k}")["path"]), seconds) for k, seconds in enumerate(plan[s])]
-                await narration_scene(clips, state.file(state.artifact(f"line:{s}:0")["path"]), work, target)
-            else:
-                intro = state.file(state.artifact(f"video:{s}:0")["path"])
-                await dialogue_scene(intro, dialogue_lines(state, s, item), talking, work, target)
-        print(f"Szene {s + 1}/{len(screenplay.scenes)} gerendert")
+            kind_label = "Erzählung" if item.kind == "narration" else "Dialog"
+            worker_id = f"render:scene:{s}"
+            if ui is not None:
+                ui.worker_start(worker_id, "render", f"Szene {s + 1}/{len(screenplay.scenes)}", f"{kind_label} · ffmpeg", pool="render")
+            try:
+                if item.kind == "narration":
+                    clips = [(state.file(state.artifact(f"video:{s}:{k}")["path"]), seconds) for k, seconds in enumerate(plan[s])]
+                    await narration_scene(clips, state.file(state.artifact(f"line:{s}:0")["path"]), work, target)
+                else:
+                    intro = state.file(state.artifact(f"video:{s}:0")["path"])
+                    await dialogue_scene(intro, dialogue_lines(state, s, item), talking, work, target)
+            finally:
+                if ui is not None:
+                    ui.worker_done(worker_id)
+        if ui is not None:
+            ui.scene_rendered(s)
+            ui.log(f"Szene {s + 1}/{len(screenplay.scenes)} gerendert", kind="done")
+        else:
+            print(f"Szene {s + 1}/{len(screenplay.scenes)} gerendert")
         return target
 
     if len(direction["scenes"]) != len(screenplay.scenes):
         raise RuntimeError("Regieplan passt nicht zum Drehbuch")
     ending = work / "ending.mp4"
     scenes, _ = await asyncio.gather(
-        asyncio.gather(*(scene(s) for s in range(len(screenplay.scenes)))),
+        asyncio.gather(*(scene(n) for n in range(len(screenplay.scenes)))),
         ending_segment(screenplay.is_true, ending),
     )
     overlays = []
@@ -320,6 +377,17 @@ async def render_episode(state: EpisodeState) -> Path:
         text_overlay(text, overlay)
         overlays.append((overlay, start, end))
     target = state.file(f"{file_name(screenplay.title)}.mp4")
-    await final_mix([*scenes, ending], overlays, target)
-    print(f"Fertig: {target}")
+    if ui is not None:
+        ui.substep("render", "final_mix", "1080p-Endmischung")
+        ui.worker_start("render:mix", "render", "1080p-Endmischung", "Musik-Ducking, Filmkorn & -16 LUFS", pool="render")
+    try:
+        await final_mix([*scenes, ending], overlays, target)
+    finally:
+        if ui is not None:
+            ui.worker_done("render:mix")
+    if ui is not None:
+        ui.mark_final_mix_done()
+        ui.log(f"Fertig: {target}", kind="milestone")
+    else:
+        print(f"Fertig: {target}")
     return target

@@ -10,6 +10,7 @@ dependencies = [
     "pillow>=11",
     "pydantic>=2.10",
     "python-dotenv>=1.0",
+    "rich>=15.0.0",
 ]
 
 [project.scripts]
