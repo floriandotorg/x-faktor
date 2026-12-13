@@ -428,6 +428,12 @@ Shots per scene (narration counts are a suggestion, use what the voice-over need
 {plan}"""
 
 
+UNREFERENCED_FRAME = (
+    "No people beyond the details explicitly described. Show any requested isolated hands, arms or other body "
+    "parts without adding the rest of the person. Depicted people in photographs, statues or mannequins are "
+    "objects, not extra cast. Include them only when requested. Do not add any bystanders."
+)
+
 CHECKER_SYSTEM = """You check generated film frames before they are used. You get the character reference sheets of \
 the people who should be in the frame, then the candidate frame and the description it was made from. For a \
 close-up in a dialogue you also get the master shot of the scene first.
@@ -547,6 +553,6 @@ def frame_prompt(description: str, scene: Scene, location: Location, characters:
     people = (
         f"{character_block(characters)} Each person appears exactly once and nobody else is in the frame."
         if characters
-        else "No people in the frame."
+        else UNREFERENCED_FRAME
     )
     return f"{description} Time and light: {scene.time}. {people} {style} {references_note(location, characters)}".strip()

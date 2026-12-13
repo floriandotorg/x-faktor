@@ -22,6 +22,6 @@ async def retry(
             if n == attempts:
                 raise
             delay = base_delay * 2 ** (n - 1)
-            notify(f"{label}: Versuch {n} fehlgeschlagen ({error}). Neuer Versuch in {delay:.0f} s")
+            notify(f"{label}: Versuch {n} fehlgeschlagen ({type(error).__name__}). Neuer Versuch in {delay:.0f} s")
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")

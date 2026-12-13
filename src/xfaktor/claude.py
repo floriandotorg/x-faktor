@@ -1,8 +1,13 @@
+import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, TypeVar
 
 import anthropic
+from anthropic.lib.streaming import BetaAsyncMessageStreamManager
 from pydantic import BaseModel
 
+from xfaktor import config
 from xfaktor.config import CLAUDE_PRICES_USD_PER_MTOK, WEB_SEARCH_USD
 
 T = TypeVar("T", bound=BaseModel)
@@ -15,8 +20,68 @@ class RefusalError(RuntimeError):
 
 
 class Claude:
-    def __init__(self) -> None:
-        self.client = anthropic.AsyncAnthropic()
+    def __init__(
+        self,
+        progress: Callable[[str, int], None] | None = None,
+        signal: Callable[[], None] | None = None,
+    ) -> None:
+        self.signal = signal
+        self.client = anthropic.AsyncAnthropic(max_retries=0)
+        self.progress = progress
+
+    @contextmanager
+    def monitor(self, stream) -> Iterator[None]:
+        signal = self.signal
+        if signal is None:
+            yield
+            return
+        loop = asyncio.get_running_loop()
+        received = stream.response.num_bytes_downloaded
+        signal()
+
+        def sample() -> None:
+            nonlocal received, timer
+            current = stream.response.num_bytes_downloaded
+            if current > received:
+                received = current
+                signal()
+            timer = loop.call_later(1, sample)
+
+        timer = loop.call_later(1, sample)
+        try:
+            yield
+        finally:
+            timer.cancel()
+
+    async def receive(self, manager: BetaAsyncMessageStreamManager):
+        count = 0
+        if self.progress:
+            self.progress("Warte auf Claude", count)
+        loop = asyncio.get_running_loop()
+        deadline = asyncio.timeout(config.CLAUDE_IDLE_SECONDS)
+        try:
+            async with deadline, manager as stream:
+                with self.monitor(stream):
+                    async for event in stream:
+                        if event.type == "message_start":
+                            phase = "Anfrage angenommen"
+                        elif event.type == "thinking":
+                            phase = "Claude arbeitet"
+                        elif event.type == "text" and event.text:
+                            phase = "Antwort"
+                            count += len(event.text)
+                        elif event.type in ("content_block_start", "input_json", "content_block_stop", "message_delta"):
+                            phase = "Claude arbeitet"
+                        else:
+                            continue
+                        deadline.reschedule(loop.time() + config.CLAUDE_IDLE_SECONDS)
+                        if self.progress:
+                            self.progress(phase, count)
+                    return await stream.get_final_message()
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            raise TimeoutError(f"Claude blieb {config.CLAUDE_IDLE_SECONDS} Sekunden ohne Fortschritt") from None
 
     async def structured(
         self,
@@ -25,9 +90,9 @@ class Claude:
         system: str,
         content: str | list[dict[str, Any]],
         output: type[T],
-        max_tokens: int = 64000,
+        max_tokens: int = 128000,
     ) -> tuple[T, float]:
-        async with self.client.beta.messages.stream(
+        manager = self.client.beta.messages.stream(
             model=model,
             max_tokens=max_tokens,
             betas=[FALLBACK_BETA],
@@ -36,8 +101,8 @@ class Claude:
             output_format=output,
             system=system,
             messages=[{"role": "user", "content": content}],
-        ) as stream:
-            message = await stream.get_final_message()
+        )
+        message = await self.receive(manager)
         if message.stop_reason == "refusal":
             raise RefusalError(f"{model} hat abgelehnt: {message.stop_details}")
         if message.stop_reason == "max_tokens":
@@ -54,12 +119,12 @@ class Claude:
         system: str,
         content: str,
         tools: list[dict[str, Any]] | None = None,
-        max_tokens: int = 64000,
+        max_tokens: int = 128000,
     ) -> tuple[str, float]:
         messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
         total = 0.0
         for _ in range(10):
-            async with self.client.beta.messages.stream(
+            manager = self.client.beta.messages.stream(
                 model=model,
                 max_tokens=max_tokens,
                 betas=[FALLBACK_BETA],
@@ -68,8 +133,8 @@ class Claude:
                 system=system,
                 messages=messages,
                 **({"tools": tools} if tools else {}),
-            ) as stream:
-                message = await stream.get_final_message()
+            )
+            message = await self.receive(manager)
             total += self.cost(model, message.usage)
             if message.stop_reason == "refusal":
                 raise RefusalError(f"{model} hat abgelehnt: {message.stop_details}")

@@ -61,6 +61,8 @@ def test_episode_the_listener_likes_is_used_without_revision(tmp_path: Path, mon
     assert instance.state.get("screenplay")["title"] == "Entwurf"
     assert instance.state.get("revision") is None
     assert len(requests) == 7
+    assert set(instance.state.get("write_seconds")) == set(instance.ui.tracker.write_steps())
+    assert all("Entwurf" not in entry.message and "Idee:" not in entry.message for entry in instance.ui.tracker.logs)
     assert instance.state.total_usd == 3.5
     assert "## Entwurf" in instance.state.file("autorenraum.md").read_text()
 
@@ -181,3 +183,28 @@ def test_transcript_can_hold_back_the_last_scenes() -> None:
     told = screenplay([narration("Eins."), narration("Zwei."), narration("Drei.")])
     assert "Drei." in transcript(told)
     assert transcript(told, held_back=2).splitlines() == ["Scene 1, Laden. Anna (voice-over): Eins."]
+
+
+def test_revision_retries_with_lower_effort_after_timeout(tmp_path: Path, monkeypatch) -> None:
+    from xfaktor.retry import retry
+
+    instance, _ = pipeline(tmp_path, monkeypatch, [])
+    instance.state.set("listening", BORED.model_dump())
+    instance.ui.mark_revision_needed()
+    calls = []
+
+    class SlowWriter:
+        async def text(self, model, effort, system, content, tools):
+            calls.append(effort)
+            if len(calls) == 1:
+                raise TimeoutError("ohne Fortschritt")
+            return "Fassung", 1.0
+
+    instance.claude = SlowWriter()
+    instance.say = Pipeline.say.__get__(instance)
+    monkeypatch.setattr("xfaktor.pipeline.retry", lambda *args, **kwargs: retry(*args, base_delay=0, **kwargs))
+    asyncio.run(instance.draft("revision", "Bitte überarbeiten"))
+    assert calls == ["high", "medium"]
+    assert instance.state.get("revision") == "Fassung"
+    assert instance.state.get("listening") == BORED.model_dump()
+    assert instance.state.total_usd == 1.0

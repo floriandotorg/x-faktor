@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from factories import dialogue, narration, screenplay
@@ -5,7 +6,21 @@ from factories import dialogue, narration, screenplay
 from xfaktor.models import Direction, Position, SceneDirection, Shot, Still
 from xfaktor.progress import ProductionTracker, format_clock
 from xfaktor.state import EpisodeState
-from xfaktor.tui import render_text
+from xfaktor.tui import StudioApp
+
+
+def screen_text(app: StudioApp) -> str:
+    return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+
+
+def render_text(tracker: ProductionTracker, width: int = 120, height: int = 36) -> str:
+    async def render() -> str:
+        app = StudioApp(tracker)
+        async with app.run_test(size=(width, height)) as pilot:
+            await pilot.pause()
+            return screen_text(app)
+
+    return asyncio.run(render())
 
 
 class FakeClock:
@@ -75,7 +90,7 @@ def test_fresh_episode_starts_at_zero_and_scopes_to_stop_after(tmp_path: Path) -
 
     assert full.overall_progress() == 0.0
     assert write_only.overall_progress() == 0.0
-    assert write_only.eta_seconds() < full.eta_seconds() * 0.4
+    assert 600 <= write_only.eta_seconds() < full.eta_seconds()
     assert any("stop-after write" in item for item in write_only.whats_next())
 
 
@@ -215,13 +230,127 @@ def test_dashboard_renders_cleanly_across_sizes_without_em_or_en_dashes(tmp_path
         rendered = render_text(tracker, width=width, height=height)
         lines = rendered.splitlines()
         assert len(lines) <= height
-        assert "Das offene Fenster" in rendered
+        assert "Restzeit" in rendered
+        assert "Das offene Fenster" not in rendered
+        assert "schließt sich" not in rendered
+        assert "Auflösung:" not in rendered
         assert "\u2014" not in rendered
         assert "\u2013" not in rendered
 
 
+def test_writers_room_hides_story_and_truth_even_with_research(tmp_path: Path) -> None:
+    state = EpisodeState(tmp_path / "folge")
+    state.set("brief", {"theme": "Geheimnis", "research": True})
+    state.set("ingredients", [{"Ort": "Leuchtturm"}])
+    views = []
+    for truth in (True, False):
+        state.set("is_true", truth)
+        tracker = ProductionTracker(state, clock=FakeClock(), talkinghead_available=False)
+        view = render_text(tracker)
+        for spoiler in ("Geheimnis", "Leuchtturm", "Auflösung:", "Recherche"):
+            assert spoiler not in view
+        views.append(view)
+    assert views[0] == views[1]
+
+
+def test_research_and_ideas_share_a_single_timer(tmp_path: Path) -> None:
+    clock = FakeClock()
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"), stop_after="write", clock=clock)
+    tracker.substep("write", "ideas", "Ideen entwickeln")
+    clock.advance(40)
+    before = tracker.eta_seconds()
+    tracker.substep("write", "ideas", "Ideen entwickeln")
+    assert tracker.eta_seconds() == before
+
+
+def test_retries_hide_story_excerpts(tmp_path: Path) -> None:
+    from xfaktor.retry import retry
+
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"))
+    attempts = 0
+
+    async def perform() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ValueError("Text aus der letzten Szene")
+
+    asyncio.run(retry(perform, "Drehbuch", base_delay=0, notify=tracker.log))
+    assert "letzten Szene" not in tracker.logs[-1].message
+    assert "ValueError" in tracker.logs[-1].message
+
+
+def test_write_eta_tracks_adaptations_and_repairs_on_resume(tmp_path: Path) -> None:
+    state = EpisodeState(tmp_path / "folge")
+    clock = FakeClock()
+    steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "ending_guesses", "listening"]
+    for key in steps + ["revision"]:
+        state.set(key, "saved")
+    tracker = ProductionTracker(state, stop_after="write", clock=clock)
+    assert tracker.write_steps() == steps + ["revision", "adaptation"]
+    tracker.substep("write", "adaptation", "Produktionsfassung")
+    before = tracker.eta_seconds()
+    clock.advance(10)
+    assert 0 < tracker.eta_seconds() < before
+    state.set("adaptation", "saved")
+    tracker.substep("write", "repair", "Nachbesserung")
+    assert tracker.write_steps()[-2:] == ["repair", "repair_adaptation"]
+    assert tracker.eta_seconds() > before
+    state.set("repair", "saved")
+    resumed = ProductionTracker(state, stop_after="write", clock=clock)
+    assert resumed.tracks["write"].done == 10
+    assert resumed.eta_seconds() > 0
+
+
+def test_live_ui_updates_without_replacing_unchanged_sections(tmp_path: Path) -> None:
+    clock = FakeClock()
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"), clock=clock)
+    tracker.stage_start("write")
+    app = StudioApp(tracker)
+
+    async def exercise() -> None:
+        async with app.run_test(size=(110, 30)) as pilot:
+            await pilot.pause()
+            initial = screen_text(app)
+            stages = app.query_one("#stages")
+            content = stages.content
+            clock.advance(2)
+            app.refresh_status()
+            await pilot.pause()
+            assert "00:02" in screen_text(app)
+            assert stages.content is content
+            assert "Ablauf" in initial
+            assert "Protokoll" in initial
+            tracker.log("Idee ausgewählt")
+            await pilot.resize_terminal(60, 16)
+            await pilot.pause()
+            compact = screen_text(app)
+            assert "Restzeit" in compact
+            assert "Als Nächstes" in compact
+            assert "Idee ausgewählt" in compact
+            await pilot.press("p")
+            assert screen_text(app) == compact
+
+    asyncio.run(exercise())
+
+
+def test_write_estimates_learn_from_recent_episodes(tmp_path: Path, monkeypatch) -> None:
+    from xfaktor import config
+
+    monkeypatch.setattr(config, "EPISODES_DIR", tmp_path)
+    state = EpisodeState(tmp_path / "folge")
+    initial = ProductionTracker(state, stop_after="write").eta_seconds()
+    for n, duration in enumerate((300, 300, 5000)):
+        EpisodeState(tmp_path / str(n)).set("write_seconds", {"ideas": duration})
+    tracker = ProductionTracker(state, stop_after="write")
+    before = tracker.eta_seconds()
+    assert before > initial
+    state.set("ideas", "saved")
+    tracker.sync_from_state()
+    assert before - tracker.eta_seconds() == 300
+
+
 def test_pipeline_drives_ui_through_parallel_design_and_completion(tmp_path: Path, monkeypatch) -> None:
-    import asyncio
     from xfaktor.pipeline import STAGES, Pipeline
     from xfaktor.tui import ProductionUI
 
@@ -261,11 +390,32 @@ def test_pipeline_drives_ui_through_parallel_design_and_completion(tmp_path: Pat
     assert any(stage in ("voices", "record", "direct") and design_state in ("active", "done") for stage, design_state in snapshots)
 
 
-def test_run_demo_completes_without_api_calls() -> None:
-    import asyncio
+def test_run_demo_completes_without_api_calls(capsys, monkeypatch) -> None:
+    monkeypatch.setattr("xfaktor.tui._supports_live", lambda: False)
     from xfaktor.tui import run_demo
 
     asyncio.run(run_demo(step_delay=0.0))
+    output = capsys.readouterr().out
+    assert "Notdienst" not in output
+    assert "Mara" not in output
+    assert "Produktionsfassung" in output
+
+
+def test_stop_key_cancels_work_and_exits_cleanly(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+    from xfaktor.tui import LiveUI
+
+    async def run() -> None:
+        ui = LiveUI(ProductionTracker(EpisodeState(tmp_path / "folge")))
+        run_app = ui.app.run_async
+        monkeypatch.setattr(ui.app, "run_async", lambda **kwargs: run_app(headless=True, **kwargs))
+        async with ui:
+            await ui.app.action_quit()
+            await asyncio.sleep(0)
+            raise AssertionError("Produktion läuft weiter")
+
+    with pytest.raises(SystemExit, match="Abgebrochen"):
+        asyncio.run(run())
 
 
 def test_worker_lanes_keep_running_tasks_pinned_without_row_jumping(tmp_path: Path) -> None:
@@ -330,3 +480,62 @@ def test_dashboard_row_coordinates_never_jump_across_lifecycle(tmp_path: Path) -
 
 
 
+
+
+def test_silent_writer_reports_wait_and_recovery(tmp_path: Path) -> None:
+    clock = FakeClock()
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"), clock=clock)
+    tracker.stage_start("write")
+    tracker.mark_revision_needed()
+    tracker.substep("write", "revision", "Drehbuch überarbeiten")
+    tracker.stream_progress("Anfrage gesendet", 0)
+    clock.advance(90)
+    stalled_progress = tracker.overall_progress()
+    clock.advance(90)
+    assert tracker.overall_progress() == stalled_progress
+    waiting = render_text(tracker, 80, 24)
+    assert "03:00 ohne Fortschritt" in waiting
+    assert "Zeitlimit" in waiting
+    assert "unklar" in waiting
+    tracker.stream_progress("Antwort", 912)
+    recovered = render_text(tracker, 80, 24)
+    assert "912 Zeichen" in recovered
+    assert "ohne Fortschritt" not in recovered
+    assert "unklar" not in recovered
+
+
+def test_connection_signal_does_not_reset_writer_deadline(tmp_path: Path) -> None:
+    clock = FakeClock()
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"), clock=clock)
+    tracker.stage_start("write")
+    tracker.substep("write", "revision", "Drehbuch überarbeiten")
+    tracker.stream_progress("Anfrage angenommen", 0)
+    clock.advance(860)
+    tracker.stream_signal()
+    clock.advance(5)
+    view = render_text(tracker, 80, 24)
+    assert "Verbindung aktiv" in view
+    assert "14:25 ohne Fortschritt" in view
+    assert "Zeitlimit in 05:35" in view
+    clock.advance(75)
+    view = render_text(tracker, 80, 24)
+    assert "Verbindung aktiv" not in view
+    assert "Kein Signal seit 01:20" in view
+
+
+def test_director_stream_shows_activity_and_clears_on_completion(tmp_path: Path) -> None:
+    clock = FakeClock()
+    tracker = ProductionTracker(EpisodeState(tmp_path / "folge"), clock=clock)
+    tracker.stage_start("direct")
+    tracker.substep("direct", "direction", "Regieplan")
+    tracker.worker_start("direct:plan", "direct", "Regieplan", "Sonnet", pool="llm")
+    tracker.stream_progress("Antwort", 250)
+    view = render_text(tracker, 80, 24)
+    assert "250 Zeichen" in view
+    assert "Sonnet" in view
+    tracker.stage_done("direct")
+    tracker.stage_start("frames")
+    clock.advance(180)
+    view = render_text(tracker, 80, 24)
+    assert "250 Zeichen" not in view
+    assert "unklar" not in view

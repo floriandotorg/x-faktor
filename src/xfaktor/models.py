@@ -162,4 +162,7 @@ class Direction(Stored):
 
 class ImageCheck(Stored):
     ok: bool
+    category: Literal["Motiv", "Position", "Aussehen", "Anatomie", "Bildaufbau", "Schrift", "Sonstiges"] | None = Field(
+        default=None, description="If rejected, select the main visual defect category. Otherwise null."
+    )
     issue: str = Field(description="Empty if ok, otherwise a short English correction for the image prompt")

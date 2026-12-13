@@ -23,6 +23,8 @@ CLAUDE_PRICES_USD_PER_MTOK = {
     "claude-opus-5-5": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
 }
+CLAUDE_STALL_WARNING_SECONDS = 90
+CLAUDE_IDLE_SECONDS = 20 * 60
 WEB_SEARCH_USD = 0.01
 WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 10}
 PITCH_COUNT = 6

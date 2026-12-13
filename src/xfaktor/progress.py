@@ -2,14 +2,14 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+import json
 import math
 import shutil
+from statistics import median
 import time
 
-from pydantic import ValidationError
-
 from xfaktor import config
-from xfaktor.models import Direction, Pitches, PitchVerdict, Screenplay
+from xfaktor.models import Direction, Screenplay
 from xfaktor.planning import usd_to_eur
 from xfaktor.state import EpisodeState
 
@@ -28,7 +28,6 @@ STAGE_META: dict[str, tuple[str, str, str, bool]] = {
 }
 
 TRACK_WEIGHTS: dict[str, float] = {
-    "write": 180.0,
     "voices": 20.0,
     "record": 25.0,
     "direct": 35.0,
@@ -39,23 +38,39 @@ TRACK_WEIGHTS: dict[str, float] = {
     "render": 220.0,
 }
 
-WRITE_STEP_SECONDS: dict[str, float] = {
-    "research": 35.0,
-    "ideas": 45.0,
-    "choice": 45.0,
-    "first_draft": 90.0,
-    "listening": 90.0,
-    "revision": 130.0,
+WRITE_STEPS = {
+    "ideas": (f"{config.PITCH_COUNT} Ideen entwickeln", 180),
+    "pitch_guesses": ("Ideen auf Vorhersehbarkeit prüfen", 45),
+    "choice": ("Eine Idee auswählen", 75),
+    "first_draft": ("Erste Fassung schreiben", 240),
+    "first_adaptation": ("Produktionsfassung erstellen", 120),
+    "ending_guesses": ("Wendung prüfen", 45),
+    "listening": ("Hörprobe auswerten", 90),
+    "revision": ("Drehbuch überarbeiten", 180),
+    "adaptation": ("Zweite Fassung übertragen", 120),
+    "repair": ("Drehbuch nachbessern", 120),
+    "repair_adaptation": ("Endfassung übertragen", 120),
 }
 
-WRITE_STEP_LABELS: dict[str, str] = {
-    "research": "Recherche",
-    "ideas": "6 Ideen",
-    "choice": "Auswahl",
-    "first_draft": "Drehbuch",
-    "listening": "Hörprobe",
-    "revision": "Überarbeitung",
-}
+
+def write_estimates(state: EpisodeState) -> dict[str, float]:
+    samples: dict[str, list[float]] = {key: [] for key in WRITE_STEPS}
+    if state.directory.parent == config.EPISODES_DIR:
+        paths = sorted(config.EPISODES_DIR.glob("*/state.json"), reverse=True)
+        for path in paths[:12]:
+            if path == state.path:
+                continue
+            try:
+                timings = json.loads(path.read_text()).get("write_seconds") or {}
+            except (OSError, ValueError):
+                continue
+            for key in samples:
+                seconds = timings.get(key)
+                if isinstance(seconds, (float, int)) and seconds > 0:
+                    if key == "ideas" and (state.get("brief") or {}).get("research"):
+                        seconds += timings.get("research", 0)
+                    samples[key].append(seconds)
+    return {key: median(samples[key]) if samples[key] else default for key, (_, default) in WRITE_STEPS.items()}
 
 
 def format_clock(seconds: float) -> str:
@@ -189,7 +204,14 @@ class ProductionTracker:
         self._lipsynced_keys: set[str] = set()
         self._final_mix_done = False
         self._voices_cleaned = False
+        self.stream_retries = 0
+        self.stream_phase = ""
+        self.stream_characters = 0
+        self.stream_at: float | None = None
+        self.signal_at: float | None = None
         self._revision_needed = False
+        self.write_seconds = write_estimates(state)
+        self.weights = {**TRACK_WEIGHTS, "write": self.write_budget()}
         self._max_progress = 0.0
         self.logs: deque[LogEntry] = deque(maxlen=40)
         self.current_stage = start_stage
@@ -206,15 +228,21 @@ class ProductionTracker:
         return STAGE_ORDER.index(stage) < STAGE_ORDER.index(self.start_stage)
 
     def write_steps(self) -> list[str]:
-        brief = self.state.get("brief") or {}
-        is_true = self.state.get("is_true")
-        steps: list[str] = []
-        if brief.get("research") and is_true is not False:
-            steps.append("research")
-        steps += ["ideas", "choice", "first_draft", "listening"]
-        if self._revision_needed or self.state.get("revision") is not None:
-            steps.append("revision")
+        steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "ending_guesses", "listening"]
+        active = self.tracks["write"].substep_key
+        repair = active in ("repair", "repair_adaptation") or self.state.get("repair") is not None
+        if repair or self._revision_needed or self.state.get("revision") is not None:
+            steps += ["revision", "adaptation"]
+        if repair:
+            steps += ["repair", "repair_adaptation"]
         return steps
+
+    def write_budget(self) -> float:
+        steps = self.write_steps()
+        total = sum(self.write_seconds[key] for key in steps)
+        if "revision" not in steps:
+            total += (self.write_seconds["revision"] + self.write_seconds["adaptation"]) / 2
+        return total
 
     def _screenplay(self) -> Screenplay | None:
         raw = self.state.get("screenplay")
@@ -373,41 +401,6 @@ class ProductionTracker:
         if track.status == "pending":
             track.status = "done"
 
-    def episode_headline(self) -> tuple[str, str]:
-        screenplay = self._screenplay()
-        if screenplay is not None:
-            return f"„{screenplay.title}“", screenplay.logline
-        ideas = self.state.get("ideas")
-        choice = self.state.get("choice")
-        if ideas and choice:
-            try:
-                pitches = Pitches.model_validate(ideas).pitches
-                verdict = PitchVerdict.model_validate(choice)
-                if pitches:
-                    chosen = pitches[min(max(verdict.chosen, 0), len(pitches) - 1)]
-                    return f"„{chosen.title}“ (Entwurf)", chosen.logline
-            except ValidationError:
-                pass
-        brief = self.state.get("brief") or {}
-        if brief.get("theme"):
-            return "Neue Mystery-Folge", f"Vorgabe: {brief['theme']}"
-        return "Neue Mystery-Folge", "Ideen, roter Faden und Drehbuch entstehen im Autorenraum ..."
-
-    def episode_badges(self) -> list[str]:
-        badges = [f"Folge {self.state.directory.name}"]
-        is_true = self.state.get("is_true")
-        if is_true is not None:
-            badges.append("Auflösung: WAHR" if is_true else "Auflösung: FALSCH")
-        screenplay = self._screenplay()
-        if screenplay is not None:
-            badges.append(f"{len(screenplay.characters)} Figuren")
-            badges.append(f"{len(screenplay.locations)} Orte")
-            badges.append(f"{len(screenplay.scenes)} Szenen")
-        spoken = self.spoken_seconds()
-        if spoken > 0:
-            badges.append(f"{spoken / 60:.1f} min Ton")
-        return badges
-
     def spoken_seconds(self) -> float:
         return sum(
             item.get("duration", 0.0)
@@ -466,21 +459,44 @@ class ProductionTracker:
         track.finished_at = now
         if track.total > 0:
             track.done = track.total
+        if stage in ("write", "direct"):
+            self.stream_at = None
+            self.signal_at = None
         track.substep_key = ""
         track.substep_label = ""
         for wid in [wid for wid, worker in self._workers.items() if worker.stage == stage]:
             self.worker_done(wid)
 
     def substep(self, stage: str, key: str, label: str) -> None:
-        self.sync_from_state()
         track = self.tracks[stage]
         now = self.clock()
         if track.started_at is None:
             track.started_at = now
         track.status = "active"
+        if stage in ("write", "direct"):
+            self.stream_retries = 0
+            self.stream_at = None
+            self.signal_at = None
+        if track.substep_key != key:
+            track.substep_started_at = now
         track.substep_key = key
         track.substep_label = label
-        track.substep_started_at = now
+        self.sync_from_state()
+
+    def stream_signal(self) -> None:
+        if self.current_stage in ("write", "direct"):
+            self.signal_at = self.clock()
+
+    def stream_progress(self, phase: str, characters: int) -> None:
+        if self.current_stage in ("write", "direct"):
+            self.stream_phase = phase
+            self.stream_characters = characters
+            self.stream_at = self.clock()
+
+    def stream_idle(self) -> float:
+        if self.current_stage not in ("write", "direct") or self.stream_at is None:
+            return 0.0
+        return max(0.0, self.clock() - self.stream_at)
 
     def mark_revision_needed(self) -> None:
         self._revision_needed = True
@@ -680,16 +696,15 @@ class ProductionTracker:
         if stage == "write":
             if screenplay is not None:
                 return 0.0
-            total = 0.0
+            remaining = self.write_budget()
             for key in self.write_steps():
+                expected = self.write_seconds[key]
                 if self.state.get(key) is not None:
-                    continue
-                expected = WRITE_STEP_SECONDS.get(key, 40.0)
-                if track.status == "active" and track.substep_key == key and track.substep_started_at is not None:
-                    total += smooth_remaining(expected, now - track.substep_started_at)
-                else:
-                    total += expected
-            return total
+                    remaining -= expected
+                elif track.substep_key == key and track.substep_started_at is not None:
+                    stalled = max(0.0, self.stream_idle() - config.CLAUDE_STALL_WARNING_SECONDS)
+                    remaining -= expected - smooth_remaining(expected, now - track.substep_started_at - stalled)
+            return max(0.0, remaining)
 
         if stage == "voices":
             missing = max(0, track.total - track.done) if screenplay is not None else 3
@@ -788,7 +803,7 @@ class ProductionTracker:
         if self.finished_at is not None:
             return 0.0
         now = self.clock()
-        if self._display_eta is None or self._display_eta_at is None:
+        if self._display_eta is None or self._display_eta_at is None or abs(raw - self._display_eta) >= 60:
             self._display_eta = raw
             self._display_eta_at = now
             return raw
@@ -805,19 +820,7 @@ class ProductionTracker:
             return 1.0
         now = self.clock()
         if name == "write":
-            steps = self.write_steps()
-            if not steps:
-                return 1.0
-            total_expected = sum(WRITE_STEP_SECONDS.get(key, 40.0) for key in steps)
-            done_weight = 0.0
-            for key in steps:
-                weight = WRITE_STEP_SECONDS.get(key, 40.0)
-                if self.state.get(key) is not None:
-                    done_weight += weight
-                elif track.status == "active" and track.substep_key == key and track.substep_started_at is not None:
-                    rem = smooth_remaining(weight, now - track.substep_started_at)
-                    done_weight += max(0.0, weight - rem)
-            return min(0.99, done_weight / max(total_expected, 1.0))
+            return min(0.99, 1.0 - self.stage_remaining_seconds(name) / self.write_budget())
 
         if track.total > 0:
             base = track.done / track.total
@@ -845,8 +848,8 @@ class ProductionTracker:
         ]
         if not active_names:
             return 1.0
-        total_weight = sum(TRACK_WEIGHTS[name] for name in active_names)
-        earned = sum(TRACK_WEIGHTS[name] * self._track_smooth_fraction(name) for name in active_names)
+        total_weight = sum(self.weights[name] for name in active_names)
+        earned = sum(self.weights[name] * self._track_smooth_fraction(name) for name in active_names)
         raw = min(0.995, max(0.0, earned / max(total_weight, 1.0)))
         self._max_progress = max(self._max_progress, raw)
         return self._max_progress
@@ -874,7 +877,7 @@ class ProductionTracker:
         if self.finished_at is not None:
             output = self.state.get("output")
             if output:
-                return [f"Fertige Folge bereit unter {self.state.file(output)}"]
+                return ["Fertige Folge gespeichert"]
             return ["Fortsetzen mit: uv run xfaktor"]
 
         items: list[str] = []
@@ -886,16 +889,8 @@ class ProductionTracker:
         if self.current_stage == "write" and screenplay is None:
             steps = self.write_steps()
             remaining_steps = [key for key in steps if self.state.get(key) is None and key != (current.substep_key if current else "")]
-            write_descriptions = {
-                "research": "Echte Fälle per Websuche recherchieren (Sonnet 5.5)",
-                "ideas": f"{config.PITCH_COUNT} Story-Ideen aus den Zutaten entwerfen (Fable 5.2)",
-                "choice": "Enden raten und die Idee mit der größten Überraschung wählen (Opus 5.5)",
-                "first_draft": "Bauplan und Drehbuch frei schreiben (Fable 5.2)",
-                "listening": "Produktionsfassung, Ende raten und blinde Hörprobe (Sonnet 5.5, Opus 5.5)",
-                "revision": "Zweite Fassung nach der Hörprobe (Fable 5.2)",
-            }
             for key in remaining_steps[:2]:
-                items.append(write_descriptions[key])
+                items.append(WRITE_STEPS[key][0])
         elif self.current_stage == "frames" and current is not None and current.total > current.done:
             left = current.total - current.done
             items.append(f"Noch {left} Szenenbilder erzeugen und per Sonnet prüfen")
@@ -938,7 +933,7 @@ class ProductionTracker:
         if stage == "voices":
             if screenplay is not None and track.total > 0:
                 return f"Stimmen: {track.total - track.done} Figurenstimmen bei ElevenLabs anlegen"
-            return "Stimmen: Eigene Stimme pro Figur entwerfen"
+            return "Figurenstimmen entwerfen"
         if stage == "record":
             if screenplay is not None and track.total > 0:
                 return f"Aufnahmen: {track.total - track.done} Zeilen einsprechen & Längen messen"
@@ -969,7 +964,7 @@ class ProductionTracker:
             return "B-Roll-Dreh: Bewegte 360p-Clips mit Atmo-Ton"
         if stage == "render":
             scenes = len(screenplay.scenes) if screenplay is not None else 8
-            return f"Endschnitt: {scenes} Szenen + Auflösung in 1080p mischen"
+            return f"Endschnitt: {scenes} Szenen in 1080p mischen"
         return f"{track.label}: {track.subtitle}"
 
     def scene_cells(self) -> list[SceneCell]:

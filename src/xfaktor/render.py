@@ -167,7 +167,7 @@ async def talking_video(
         partial.replace(cache)
     except RuntimeError as error:
         failed.write_text(str(error))
-        message = f"Lip-Sync für {image.name} nicht möglich, nehme Kamerafahrt"
+        message = "Lip-Sync nicht möglich, verwende Kamerafahrt"
         if ui is not None:
             ui.item_done("lipsync", worker_key)
             ui.log(message, kind="warn")
@@ -387,7 +387,7 @@ async def render_episode(state: EpisodeState, ui: ProductionUI | None = None) ->
             ui.worker_done("render:mix")
     if ui is not None:
         ui.mark_final_mix_done()
-        ui.log(f"Fertig: {target}", kind="milestone")
+        ui.log("Fertige Folge gespeichert", kind="milestone")
     else:
         print(f"Fertig: {target}")
     return target

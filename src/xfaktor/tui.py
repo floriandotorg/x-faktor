@@ -1,663 +1,305 @@
 import asyncio
-from contextlib import suppress
-from datetime import datetime, timedelta
-from io import StringIO
-import math
 from pathlib import Path
 import sys
 import tempfile
-import time
 
-from rich.console import Console, ConsoleOptions, RenderResult
-from rich.live import Live
-from rich.screen import Screen
-from rich.segment import Segment
-from rich.style import Style
+from rich.console import Console
 from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal
+from textual.events import Resize
+from textual.widgets import Static
 
 from xfaktor import config
-from xfaktor.progress import (
-    WRITE_STEP_LABELS,
-    ProductionTracker,
-    SceneCell,
-    TrackState,
-    format_clock,
-)
+from xfaktor.progress import WRITE_STEPS, ProductionTracker, format_clock
 from xfaktor.state import EpisodeState
 
-GOLD = "#f0b429"
-CYAN = "#5cc8e6"
-EMERALD = "#3ccf91"
-CRIMSON = "#ef5350"
-TEXT_PRIMARY = "#e6edf3"
-TEXT_MUTED = "#7d8590"
-BORDER = "#3d444d"
-TRACK_EMPTY = "#2a3038"
-
-BLOCKS = " ▏▎▍▌▋▊▉█"
+GOLD = "#ffca70"
+CYAN = "#8cd9ec"
+GREEN = "#6edaba"
+CORAL = "#ff917e"
+WHITE = "#f3f5fc"
+MUTED = "#9caec6"
+DIM = "#41516a"
 
 
-def clip_text(value: str, limit: int) -> str:
-    if limit <= 0:
-        return ""
-    clean = " ".join(value.split())
-    if len(clean) <= limit:
-        return clean
-    if limit <= 3:
-        return clean[:limit]
-    return clean[: limit - 3] + "..."
+def bar(fraction: float, width: int) -> Text:
+    width = max(1, width)
+    filled = min(width, round(width * fraction))
+    return Text.assemble(("━" * filled, GREEN if fraction >= 1 else GOLD), ("━" * (width - filled), DIM))
 
 
-def pad_right(text: Text, width: int) -> Text:
-    current = text.cell_len
-    if current > width:
-        cropped = text.copy()
-        cropped.truncate(width)
-        return cropped
-    if current < width:
-        padded = text.copy()
-        padded.append(" " * (width - current))
-        return padded
-    return text
+def pair(left: Text, right: Text, width: int) -> Text:
+    left.truncate(max(0, width - right.cell_len - 1), overflow="ellipsis")
+    left.pad_right(max(0, width - left.cell_len - right.cell_len))
+    return left.append_text(right)
 
 
-def smooth_bar(fraction: float, width: int, color: str = GOLD) -> Text:
-    width = max(4, width)
-    clamped = min(1.0, max(0.0, fraction))
-    fill_color = EMERALD if clamped >= 0.999 else color
-    eighths = round(clamped * width * 8)
-    full_cells, remainder = divmod(eighths, 8)
-    bar = Text()
-    for n in range(width):
-        if n < full_cells:
-            bar.append("█", style=fill_color)
-        elif n == full_cells and remainder > 0:
-            bar.append(BLOCKS[remainder], style=f"{fill_color} on {TRACK_EMPTY}")
-        else:
-            bar.append("░", style=TRACK_EMPTY)
-    return bar
+def estimate(seconds: float) -> str:
+    if seconds < 60:
+        return "< 1 Min."
+    return f"ca. {round(seconds / 60)} Min."
 
 
-def scene_bar(done: int, total: int, width: int, active: int = 0) -> Text:
-    bar = Text()
-    if total <= 0:
-        bar.append("─" * width, style=TRACK_EMPTY)
-        return bar
-    done_cells = round((min(done, total) / total) * width)
-    active_cells = min(width - done_cells, math.ceil((active / total) * width)) if active > 0 else 0
-    if done > 0 and done < total and done_cells == 0:
-        done_cells = 1
-    if done > 0 and done < total and done_cells == width:
-        done_cells = width - 1
-    fill_style = EMERALD if done >= total else GOLD
-    for n in range(width):
-        if n < done_cells:
-            bar.append("━", style=fill_style)
-        elif n < done_cells + active_cells:
-            bar.append("━", style=CYAN)
-        else:
-            bar.append("─", style=TRACK_EMPTY)
-    return bar
+class StudioApp(App[None]):
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [("ctrl+c", "quit", "Abbrechen")]
+    CSS = """
+    Screen {
+        background: #0c111c;
+        color: #f3f5fc;
+        padding: 0 2;
+    }
+    Static { overflow: hidden hidden; }
+    #masthead, #keys { height: 1; }
+    #masthead { margin: 1 0; }
+    #summary {
+        height: 4;
+        background: #1d2b42;
+        border-left: thick #ffca70;
+        padding: 1 2;
+    }
+    #workspace { height: 13; margin-top: 1; }
+    .panel {
+        background: #131e30;
+        border: round #334761;
+        border-title-color: #8cd9ec;
+        border-title-style: bold;
+        padding: 0 1;
+    }
+    #stages { width: 34; height: 100%; margin-right: 1; }
+    #focus { width: 1fr; height: 100%; }
+    #scenes { height: 7; margin-top: 1; }
+    #events { height: 1fr; margin-top: 1; }
+    #keys { margin: 1 0; }
+    .narrow { padding: 0 1; }
+    .narrow #stages, .medium #scenes, #scenes.empty { display: none; }
+    .short #workspace { height: 1fr; }
+    .compact #masthead, .compact #keys { margin: 0; }
+    .compact #summary { height: 2; padding: 0 1; }
+    .compact #workspace { margin-top: 0; }
+    .short #events { height: 1; margin-top: 0; border: none; }
+    """
 
-
-class StudioDashboard:
     def __init__(self, tracker: ProductionTracker) -> None:
+        super().__init__()
         self.tracker = tracker
+        self.started = asyncio.Event()
+        self.owner: asyncio.Task | None = None
+        self.panels = {name: Static(id=name) for name in ("masthead", "summary", "stages", "focus", "scenes", "events", "keys")}
+        for name, title in (("stages", "Ablauf"), ("focus", "Aktuell"), ("scenes", "Szenen"), ("events", "Protokoll")):
+            self.panels[name].add_class("panel")
+            self.panels[name].border_title = title
 
-    def _frame_border_style(self) -> str:
-        if self.tracker.failed_message:
-            return CRIMSON
-        if self.tracker.finished_at is not None:
-            return EMERALD
-        return BORDER
+    def compose(self) -> ComposeResult:
+        yield self.panels["masthead"]
+        yield self.panels["summary"]
+        with Horizontal(id="workspace"):
+            yield self.panels["stages"]
+            yield self.panels["focus"]
+        yield self.panels["scenes"]
+        yield self.panels["events"]
+        yield self.panels["keys"]
 
-    def _top_border(self, width: int) -> Text:
-        bstyle = self._frame_border_style()
-        episode_id = f" Folge {self.tracker.state.directory.name} "
-        left_title = " X-FAKTOR "
-        inner = max(4, width - 2)
-        dashes = max(1, inner - len(left_title) - len(episode_id) - 2)
-        line = Text()
-        line.append("╭─", style=bstyle)
-        line.append(left_title, style=f"bold {GOLD}")
-        line.append("─" * dashes, style=bstyle)
-        if len(left_title) + len(episode_id) + 3 <= inner:
-            line.append(episode_id, style=TEXT_MUTED)
-            line.append("─", style=bstyle)
+    def on_ready(self) -> None:
+        self.layout_for_size(*self.size)
+        self.set_interval(1, self.refresh_status)
+        self.started.set()
+
+    def on_resize(self, event: Resize) -> None:
+        self.layout_for_size(*event.size)
+
+    def layout_for_size(self, width: int, height: int) -> None:
+        self.screen.set_class(width < 78 or self.tracker.stop_after == "write", "narrow")
+        self.screen.set_class(height < 29, "compact")
+        self.screen.set_class(height < 21, "short")
+        self.screen.set_class(height < 37, "medium")
+        self.call_after_refresh(self.refresh_status)
+
+    async def action_quit(self) -> None:
+        if self.owner is not None:
+            self.owner.cancel()
+            self.owner = None
         else:
-            line.append("─" * max(0, inner - 1 - len(left_title) - dashes), style=bstyle)
-        line.append("╮", style=bstyle)
-        return pad_right(line, width)
+            self.exit()
 
-    def _bottom_border(self, width: int) -> Text:
-        bstyle = self._frame_border_style()
-        line = Text()
-        line.append("╰", style=bstyle)
-        line.append("─" * max(1, width - 2), style=bstyle)
-        line.append("╯", style=bstyle)
-        return line
+    def show_lines(self, name: str, *rows: Text) -> None:
+        widget = self.panels[name]
+        for row in rows:
+            row.truncate(widget.content_size.width, overflow="ellipsis")
+        output = Text("\n").join(rows)
+        output.no_wrap = True
+        output.overflow = "ellipsis"
+        if widget.content != output:
+            widget.update(output, layout=False)
 
-    def _divider(
-        self,
-        width: int,
-        left_label: str,
-        split_col: int | None = None,
-        right_label: str = "",
-        join_top: bool = False,
-        join_bottom: bool = False,
-    ) -> Text:
-        bstyle = self._frame_border_style()
-        inner = max(4, width - 2)
-        line = Text()
-        line.append("├", style=bstyle)
-
-        if split_col is not None and not join_bottom:
-            left_span = split_col
-            right_span = max(1, inner - left_span - 1)
-            ltag = f" {left_label} "
-            rtag = f" {right_label} "
-            line.append("─", style=bstyle)
-            line.append(ltag[: max(0, left_span - 1)], style=f"bold {TEXT_PRIMARY}")
-            line.append("─" * max(0, left_span - 1 - len(ltag)), style=bstyle)
-            line.append("┼" if join_top else "┬", style=bstyle)
-            line.append("─", style=bstyle)
-            line.append(rtag[: max(0, right_span - 1)], style=f"bold {TEXT_PRIMARY}")
-            line.append("─" * max(0, right_span - 1 - len(rtag)), style=bstyle)
-        elif split_col is not None and join_bottom:
-            left_span = split_col
-            right_span = max(1, inner - left_span - 1)
-            ltag = f" {left_label} "
-            line.append("─", style=bstyle)
-            line.append(ltag[: max(0, left_span - 1)], style=f"bold {TEXT_PRIMARY}")
-            line.append("─" * max(0, left_span - 1 - len(ltag)), style=bstyle)
-            line.append("┴", style=bstyle)
-            line.append("─" * right_span, style=bstyle)
-        else:
-            tag = f" {left_label} "
-            line.append("─", style=bstyle)
-            line.append(tag[: max(0, inner - 1)], style=f"bold {TEXT_PRIMARY}")
-            line.append("─" * max(0, inner - 1 - len(tag)), style=bstyle)
-
-        line.append("┤", style=bstyle)
-        return pad_right(line, width)
-
-    def _boxed_row(self, width: int, content: Text) -> Text:
-        bstyle = self._frame_border_style()
-        inner = max(2, width - 2)
-        row = Text()
-        row.append("│", style=bstyle)
-        row.append_text(pad_right(content, inner))
-        row.append("│", style=bstyle)
-        return row
-
-    def _split_row(self, width: int, left_span: int, left: Text, right: Text) -> Text:
-        bstyle = self._frame_border_style()
-        inner = max(4, width - 2)
-        right_span = max(1, inner - left_span - 1)
-        row = Text()
-        row.append("│", style=bstyle)
-        row.append_text(pad_right(left, left_span))
-        row.append("│", style=bstyle)
-        row.append_text(pad_right(right, right_span))
-        row.append("│", style=bstyle)
-        return row
-
-    def _header_rows(self, width: int, compact: bool) -> list[Text]:
-        inner = max(20, width - 2)
-        title, logline = self.tracker.episode_headline()
-        elapsed = format_clock(self.tracker.elapsed_seconds())
-        eta_sec = self.tracker.display_eta_seconds()
-
-        if self.tracker.finished_at is not None:
-            eta_val = "fertig"
-            end_val = "--:--"
-        elif self.tracker.failed_message:
-            eta_val = "Stopp"
-            end_val = "--:--"
-        else:
-            eta_val = f"~{format_clock(eta_sec)}"
-            finish_clock = (datetime.now() + timedelta(seconds=eta_sec)).strftime("%H:%M")
-            end_val = f"~{finish_clock}"
-
-        _, eur, projected_eur = self.tracker.cost_display()
-        cost_val = f"{eur:.2f} €"
-        proj_val = f"~{projected_eur:.2f} €" if projected_eur is not None else "offen"
-
-        hud_w = 39 if inner >= 74 else 0
-        left_w = max(16, inner - hud_w - 3)
-
-        row1 = Text("  ")
-        row1.append_text(pad_right(Text(clip_text(title, left_w), style=f"bold {TEXT_PRIMARY}"), left_w))
-        if hud_w > 0:
-            hud1 = Text("  Laufzeit ", style=TEXT_MUTED)
-            hud1.append(f"{elapsed:>8}", style=TEXT_PRIMARY)
-            hud1.append("   Kosten   ", style=TEXT_MUTED)
-            hud1.append(f"{cost_val:>8}", style=TEXT_PRIMARY)
-            row1.append_text(pad_right(hud1, hud_w))
-
-        progress = self.tracker.overall_progress()
-        stage_idx, stage_total, _ = self.tracker.stage_position()
-        right_tag = f"  {progress * 100:5.1f}%  ·  Stufe {stage_idx}/{stage_total}  "
-        left_tag = "  Gesamt    "
-        bar_w = max(8, inner - len(left_tag) - len(right_tag))
-        bar_row = Text(left_tag, style=TEXT_MUTED)
-        bar_row.append_text(smooth_bar(progress, bar_w))
-        bar_row.append(right_tag, style=TEXT_PRIMARY)
-
-        if compact:
-            return [
-                self._boxed_row(width, row1),
-                self._boxed_row(width, Text("")),
-                self._boxed_row(width, bar_row),
-            ]
-
-        row2 = Text("  ")
-        row2.append_text(pad_right(Text(clip_text(logline, left_w), style=TEXT_MUTED), left_w))
-        if hud_w > 0:
-            hud2 = Text("  Restzeit ", style=TEXT_MUTED)
-            eta_style = EMERALD if self.tracker.finished_at is not None else GOLD
-            hud2.append(f"{eta_val:>8}", style=f"bold {eta_style}")
-            hud2.append("   Prognose ", style=TEXT_MUTED)
-            hud2.append(f"{proj_val:>8}", style=CYAN if projected_eur is not None else TEXT_MUTED)
-            row2.append_text(pad_right(hud2, hud_w))
-
-        meta = Text()
-        is_true = self.tracker.state.get("is_true")
-        parts: list[tuple[str, str]] = []
-        if is_true is not None:
-            parts.append(("Auflösung: Wahr", EMERALD) if is_true else ("Auflösung: Falsch", CRIMSON))
-        for badge in self.tracker.episode_badges()[1:]:
-            if not badge.startswith("Auflösung"):
-                parts.append((badge, TEXT_MUTED))
-        if not parts:
-            parts.append(("Vorbereitung läuft", TEXT_MUTED))
-        for n, (piece, color) in enumerate(parts):
-            if n > 0:
-                meta.append(" · ", style=BORDER)
-            meta.append(piece, style=color)
-
-        row3 = Text("  ")
-        row3.append_text(pad_right(meta, left_w))
-        if hud_w > 0:
-            hud3 = Text("  Ende ca. ", style=TEXT_MUTED)
-            hud3.append(f"{end_val:>8}", style=TEXT_PRIMARY)
-            row3.append_text(pad_right(hud3, hud_w))
-
-        return [
-            self._boxed_row(width, row1),
-            self._boxed_row(width, row2),
-            self._boxed_row(width, row3),
-            self._boxed_row(width, Text("")),
-            self._boxed_row(width, bar_row),
+    def refresh_status(self) -> None:
+        tracker = self.tracker
+        current = tracker.tracks[tracker.current_stage]
+        finished = tracker.finished_at is not None
+        width = self.panels["masthead"].content_size.width
+        title = Text.assemble(("X-FAKTOR", f"bold {GOLD}"), ("   /   Produktion", MUTED))
+        self.show_lines("masthead", pair(title, Text(f"Folge {tracker.state.directory.name}", MUTED), width))
+        elapsed = format_clock(tracker.elapsed_seconds())
+        eta = "Fertig" if finished else estimate(tracker.display_eta_seconds())
+        if tracker.stream_idle() >= config.CLAUDE_STALL_WARNING_SECONDS and not finished:
+            eta = "unklar"
+        if tracker.failed_message:
+            eta = "Gestoppt"
+        _, cost, projected = tracker.cost_display()
+        inner = self.panels["summary"].content_size.width
+        fields = [
+            Text.assemble(("Restzeit  ", MUTED), (eta, f"bold {GOLD}")),
+            Text.assemble(("Laufzeit  ", MUTED), (elapsed, WHITE)),
+            Text.assemble(("Kosten  ", MUTED), (f"{cost:.2f} €", WHITE)),
         ]
+        if projected is not None:
+            fields.append(Text.assemble(("Prognose  ", MUTED), (f"{projected:.2f} €", WHITE)))
+        while len(fields) > 1 and sum(field.cell_len for field in fields) + 3 * (len(fields) - 1) > inner:
+            fields.pop()
+        gap = (inner - sum(field.cell_len for field in fields)) // max(1, len(fields) - 1)
+        metrics = Text(" " * gap).join(fields)
+        progress = tracker.overall_progress()
+        total = Text("Gesamt  ", MUTED).append_text(bar(progress, inner - 15))
+        total.append(f"  {int(progress * 100):3} %", f"bold {WHITE}")
+        self.show_lines("summary", metrics, total)
+        self.show_stages()
+        self.show_focus()
+        if self.size.height >= 37:
+            self.show_scenes()
+        self.show_events()
+        keys = Text.assemble(("Ctrl+C ", CYAN), (" Abbrechen", MUTED))
+        stage, count, _ = tracker.stage_position()
+        status = "Abgeschlossen" if finished else f"Stufe {stage}/{count}  ·  {current.label}"
+        self.show_lines("keys", pair(keys, Text(status, MUTED), width))
 
-    def _track_counter(self, track: TrackState) -> str:
-        if track.status == "paused":
-            return "Halt"
-        if not track.enabled:
-            return "aus"
-        if track.name == "write":
-            return "fertig" if track.status == "done" else f"{track.done} / {track.total}"
-        if track.name == "direct":
-            if track.status == "done" and track.total > 0:
-                return f"{track.total} Sz."
-            return "fertig" if track.status == "done" else "offen"
-        if track.name == "render" and track.status == "pending" and track.done == 0:
-            return "offen"
-        if track.total > 0:
-            return f"{track.done} / {track.total}"
-        if track.status == "done":
-            return "fertig"
-        return "offen"
-
-    def _track_duration(self, track: TrackState) -> tuple[str, str]:
-        now = self.tracker.clock()
-        if track.status == "paused" or not track.enabled:
-            return "--:--", TRACK_EMPTY
-        if track.status in ("active", "done", "failed") and track.started_at is not None:
-            color = EMERALD if track.status == "done" else (CRIMSON if track.status == "failed" else GOLD)
-            return format_clock(track.elapsed(now)), color
-        if track.status == "done":
-            return "Cache", TEXT_MUTED
-        est = self.tracker.stage_remaining_seconds(track.name)
-        if est > 0:
-            return f"~{format_clock(est)}", TEXT_MUTED
-        return "--:--", TRACK_EMPTY
-
-    def _ablauf_lines(self, col_width: int) -> list[Text]:
-        next_stage = self.tracker.next_foreground_stage()
-        order = ["write", "voices", "record", "direct", "design", "frames", "lipsync", "film", "render"]
-        rows: list[Text] = [Text("")]
-        step_num = 0
-
-        name_w = max(12, col_width - 24)
-        for name in order:
-            track = self.tracker.tracks[name]
-            is_sub = name == "lipsync"
-            if not is_sub:
-                step_num += 1
-
-            is_fg = name == self.tracker.current_stage and track.status == "active"
-            row = Text("  ")
+    def show_stages(self) -> None:
+        rows = [Text()]
+        for track in self.tracker.tracks.values():
             if not track.enabled:
-                row.append("·  ", style=TRACK_EMPTY)
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=TRACK_EMPTY), name_w))
-            elif track.status == "done":
-                row.append("✓  ", style=EMERALD)
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=TEXT_MUTED), name_w))
-            elif track.status == "failed":
-                row.append("✗  ", style=f"bold {CRIMSON}")
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=f"bold {CRIMSON}"), name_w))
-            elif is_fg:
-                row.append("●  ", style=f"bold {GOLD}")
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=f"bold {TEXT_PRIMARY}"), name_w))
-            elif track.status == "active" and track.parallel:
-                row.append("◐  ", style=CYAN)
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                label_txt = f"{prefix}{track.label}"
-                row.append_text(pad_right(Text(label_txt, style=CYAN), name_w))
-            elif name == next_stage:
-                row.append("→  ", style=CYAN)
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=TEXT_PRIMARY), name_w))
+                continue
+            icon, color = {
+                "done": ("✓", GREEN), "active": ("●", GOLD), "failed": ("!", CORAL),
+            }.get(track.status, ("○", MUTED))
+            left = Text(f"{icon}  ", color).append(track.label, f"bold {color}" if track.status == "active" else MUTED)
+            if track.status == "done":
+                right = "fertig"
+            elif track.total and (track.status == "active" or track.done):
+                right = f"{track.done}/{track.total}"
             else:
-                row.append("○  ", style=TEXT_MUTED)
-                prefix = "   ↳ " if is_sub else f"{step_num}  "
-                row.append_text(pad_right(Text(f"{prefix}{track.label}", style=TEXT_MUTED), name_w))
+                right = ""
+            rows.append(pair(left, Text(right, color), self.panels["stages"].content_size.width))
+        self.show_lines("stages", *rows)
 
-            count_str = self._track_counter(track)
-            count_style = TEXT_PRIMARY if is_fg else (CYAN if track.status == "active" else TEXT_MUTED)
-            if not track.enabled or track.status == "paused":
-                count_style = TRACK_EMPTY
-            row.append(f"{count_str:>9}  ", style=count_style)
-
-            dur_str, dur_style = self._track_duration(track)
-            row.append(f"{dur_str:>6}", style=dur_style)
-            rows.append(pad_right(row, col_width))
-
-        rows.append(Text(""))
+    def stream_rows(self) -> list[Text]:
+        tracker = self.tracker
+        rows = []
+        idle = tracker.stream_idle()
+        if idle >= config.CLAUDE_STALL_WARNING_SECONDS:
+            rows.append(Text(f"{format_clock(idle)} ohne Fortschritt", f"bold {CORAL}"))
+            if tracker.signal_at is not None:
+                gap = tracker.clock() - tracker.signal_at
+                if gap < 60:
+                    rows.append(Text(f"Verbindung aktiv · vor {format_clock(gap)}", GREEN))
+                else:
+                    rows.append(Text(f"Kein Signal seit {format_clock(gap)}", GOLD))
+            remaining = max(0, config.CLAUDE_IDLE_SECONDS - idle)
+            action = "Abbruch" if tracker.stream_retries >= 2 else "erneuter Versuch"
+            rows.append(Text(f"Zeitlimit in {format_clock(remaining)} · {action}", GOLD))
+        else:
+            phase = tracker.stream_phase
+            if tracker.stream_characters:
+                phase += f" · {tracker.stream_characters} Zeichen"
+            rows.append(Text(phase, CYAN))
+            rows.append(Text(f"Letzter Fortschritt vor {format_clock(idle)}", MUTED))
         return rows
 
-    def _aktuell_lines(self, col_width: int) -> list[Text]:
-        current = self.tracker.tracks[self.tracker.current_stage]
-        fraction = self.tracker._track_smooth_fraction(current.name)
-        rows: list[Text] = [Text("")]
-
-        head = Text("  ")
-        if self.tracker.finished_at is not None:
-            head.append("✓ ", style=f"bold {EMERALD}")
-            head.append("Produktion abgeschlossen", style=f"bold {TEXT_PRIMARY}")
-        elif self.tracker.failed_message:
-            head.append("✗ ", style=f"bold {CRIMSON}")
-            head.append(clip_text(self.tracker.failed_message, max(16, col_width - 6)), style=f"bold {CRIMSON}")
+    def show_focus(self) -> None:
+        tracker = self.tracker
+        track = tracker.tracks[tracker.current_stage]
+        panel = self.panels["focus"]
+        width, height = panel.content_size
+        writing = track.name == "write"
+        title = "Autorenraum" if writing else track.label
+        if panel.border_title != title:
+            panel.border_title = title
+        if tracker.failed_message:
+            self.show_lines("focus", Text("Produktion angehalten", CORAL))
+            return
+        if tracker.finished_at is not None:
+            self.show_lines("focus", Text("✓  Produktion abgeschlossen", GREEN))
+            return
+        task = track.substep_label or track.subtitle
+        since = track.substep_started_at if track.substep_started_at is not None else track.started_at
+        duration = format_clock(tracker.clock() - since) if since is not None else ""
+        headline = pair(Text(task, f"bold {WHITE}"), Text(duration, GOLD), width)
+        rows = [headline]
+        if writing:
+            steps = Text(f"{track.done} von {track.total} Schritten erledigt", MUTED)
+            if tracker.stream_retries:
+                steps = Text(f"Versuch {tracker.stream_retries + 1} von 3", GOLD)
+            rows.append(steps)
+        if tracker.stream_at is not None:
+            rows.extend(self.stream_rows())
+        if writing:
+            rows.append(Text())
         else:
-            head.append("● ", style=f"bold {GOLD}")
-            detail = current.substep_label if current.substep_label else current.subtitle
-            head.append(
-                clip_text(f"{current.label} · {detail}", max(18, col_width - 6)),
-                style=f"bold {TEXT_PRIMARY}",
-            )
-        rows.append(pad_right(head, col_width))
+            lanes, extra = tracker.worker_lanes()
+            if track.name == "direct":
+                lanes = [slot for slot in lanes if slot is not None]
+            for slot in lanes:
+                if slot is None:
+                    rows.append(Text())
+                else:
+                    worker = Text("›  ", CYAN).append(slot.label, WHITE).append(f"   {slot.detail}", MUTED)
+                    rows.append(pair(worker, Text(format_clock(slot.elapsed), MUTED), width))
+            rows.append(Text(f"+ {extra} weitere Aufgaben" if extra else "", MUTED))
+        rows.append(Text("Als Nächstes", CYAN))
+        for item in tracker.whats_next()[:2]:
+            rows.append(Text("→  ", DIM).append(item, WHITE))
+        if writing and height >= 9 and tracker.stream_idle() < config.CLAUDE_STALL_WARNING_SECONDS:
+            rows.append(Text())
+            if tracker.stop_after != "write":
+                remaining = estimate(tracker.stage_remaining_seconds("write"))
+                rows.append(Text("Drehbuch  ·  ", MUTED).append(f"noch {remaining}", WHITE))
+            if "revision" not in tracker.write_steps():
+                rows.append(Text("Die Hörprobe entscheidet über eine zweite Fassung.", MUTED))
+        if height > len(rows) + 1:
+            rows.insert(0, Text())
+        self.show_lines("focus", *rows)
 
-        counter = self._track_counter(current)
-        right_label = f"  {counter:>9}  "
-        bar_w = max(8, col_width - 4 - len(right_label))
-        bar_line = Text("    ")
-        bar_line.append_text(smooth_bar(fraction, bar_w, color=GOLD))
-        bar_line.append(right_label, style=TEXT_PRIMARY)
-        rows.append(pad_right(bar_line, col_width))
+    def show_scenes(self) -> None:
+        cells = self.tracker.scene_cells()
+        panel = self.panels["scenes"]
+        panel.set_class(not cells, "empty")
+        if not cells:
+            return
+        if panel.content_size.width == 0:
+            self.call_after_refresh(self.refresh_status)
+            return
+        width = panel.content_size.width
+        span = max(4, min(12, (width - 11) // len(cells)))
+        rows = [Text(" " * 11)] + [Text(f"{name:<11}", MUTED) for name in ("Ton", "Bilder", "Video", "Lip-Sync")]
+        for cell in cells[:max(1, (width - 11) // span)]:
+            rows[0].append(f"{cell.number:02}".ljust(span), GREEN if cell.rendered else WHITE)
+            for row, key in zip(rows[1:], ("audio", "frames", "video", "lipsync")):
+                done = getattr(cell, f"{key}_done")
+                total = getattr(cell, f"{key}_total")
+                if total:
+                    row.append_text(bar(done / total, span - 1)).append(" ")
+                else:
+                    row.append("·".ljust(span), DIM)
+        self.show_lines("scenes", *rows)
 
-        rows.append(Text(""))
-
-        lanes, extra = self.tracker.worker_lanes(4)
-        all_empty = all(slot is None for slot in lanes)
-        label_w = max(14, (col_width - 14) // 2)
-        detail_w = max(10, col_width - 14 - label_w)
-
-        for n in range(4):
-            slot = lanes[n]
-            if slot is not None:
-                wline = Text("    ")
-                bullet_color = CYAN if slot.pool == "lipsync" else GOLD
-                wline.append("▸ ", style=bullet_color)
-                wline.append_text(pad_right(Text(clip_text(slot.label, label_w), style=TEXT_PRIMARY), label_w))
-                wline.append("  ")
-                wline.append_text(pad_right(Text(clip_text(slot.detail, detail_w), style=TEXT_MUTED), detail_w))
-                wline.append(f"{int(slot.elapsed):>4}s", style=TEXT_MUTED)
-                rows.append(pad_right(wline, col_width))
-            elif n == 0 and all_empty:
-                idle_msg = (
-                    "    Alle Schritte fertig."
-                    if self.tracker.finished_at is not None
-                    else f"    Modell aktiv: {current.model}"
-                )
-                rows.append(pad_right(Text(clip_text(idle_msg, col_width - 2), style=TEXT_MUTED), col_width))
-            else:
-                rows.append(Text(""))
-
-        if extra > 0:
-            noun = "Aufgabe" if extra == 1 else "Aufgaben"
-            extra_txt = Text(f"      + {extra} weitere {noun} parallel aktiv", style=TEXT_MUTED)
-            rows.append(pad_right(extra_txt, col_width))
-        else:
-            rows.append(Text(""))
-
-        next_items = self.tracker.whats_next()
-        first_next = next_items[0] if len(next_items) > 0 else ""
-        second_next = next_items[1] if len(next_items) > 1 else ""
-
-        n1 = Text("  Als Nächstes   ", style=TEXT_MUTED)
-        if first_next:
-            n1.append("→ ", style=CYAN)
-            n1.append(clip_text(first_next, max(12, col_width - 21)), style=TEXT_PRIMARY)
-        rows.append(pad_right(n1, col_width))
-
-        n2 = Text("                 ")
-        if second_next:
-            n2.append("→ ", style=TEXT_MUTED)
-            n2.append(clip_text(second_next, max(12, col_width - 21)), style=TEXT_MUTED)
-        rows.append(pad_right(n2, col_width))
-
-        return rows
-
-    def _autorenraum_rows(self, width: int) -> list[Text]:
-        inner = max(20, width - 2)
-        steps = self.tracker.write_steps()
-        active_sub = self.tracker.tracks["write"].substep_key
-
-        chain = Text("  ")
-        for n, key in enumerate(steps):
-            if n > 0:
-                chain.append("   ───   ", style=BORDER)
-            label = WRITE_STEP_LABELS.get(key, key)
-            if self.tracker.state.get(key) is not None:
-                chain.append(f"✓ {label}", style=EMERALD)
-            elif key == active_sub:
-                chain.append(f"● {label}", style=f"bold {GOLD}")
-            else:
-                chain.append(f"○ {label}", style=TEXT_MUTED)
-
-        brief = self.tracker.state.get("brief") or {}
-        ingredients = self.tracker.state.get("ingredients")
-        source_line = Text("  Grundlage   ", style=TEXT_MUTED)
-        if brief.get("theme"):
-            source_line.append(clip_text(str(brief["theme"]), max(16, inner - 16)), style=TEXT_PRIMARY)
-        elif ingredients:
-            flat = [
-                ", ".join(f"{k}: {v}" for k, v in entry.items()) if isinstance(entry, dict) else str(entry)
-                for entry in ingredients[:3]
-            ]
-            source_line.append(clip_text("  ·  ".join(flat), max(16, inner - 16)), style=TEXT_PRIMARY)
-        else:
-            source_line.append("Zutaten werden gezogen ...", style=TEXT_MUTED)
-
-        choice_line = Text("  Auswahl     ", style=TEXT_MUTED)
-        title, logline = self.tracker.episode_headline()
-        if title.startswith("„"):
-            choice_line.append(clip_text(f"{title} · {logline}", max(16, inner - 16)), style=TEXT_PRIMARY)
-        else:
-            choice_line.append("Steht nach der Ideenauswahl fest", style=TEXT_MUTED)
-
-        return [
-            self._boxed_row(width, chain),
-            self._boxed_row(width, Text("")),
-            self._boxed_row(width, source_line),
-            self._boxed_row(width, choice_line),
-            self._boxed_row(width, Text("")),
-        ]
-
-    def _szenen_rows(self, width: int, cells: list[SceneCell]) -> list[Text]:
-        inner = max(24, width - 2)
-        label_col = 12
-        avail = max(12, inner - label_col - 2)
-        max_cols = max(1, min(len(cells), avail // 9))
-        shown = cells[:max_cols]
-        col_w = max(9, min(14, avail // max(len(shown), 1)))
-        bar_w = max(5, col_w - 3)
-
-        header = Text("  ")
-        header.append_text(pad_right(Text("", style=TEXT_MUTED), label_col - 2))
-        for cell in shown:
-            tag = "Erz." if cell.kind == "narration" else "Dial."
-            col_head = Text(f"S{cell.number:02d} ", style=TEXT_PRIMARY)
-            col_head.append(tag, style=CYAN if cell.kind == "dialogue" else TEXT_MUTED)
-            header.append_text(pad_right(col_head, col_w))
-        if len(cells) > max_cols:
-            header.append(f"+{len(cells) - max_cols}", style=TEXT_MUTED)
-
-        def build_track_row(title: str, picker) -> Text:
-            line = Text("  ")
-            line.append_text(pad_right(Text(title, style=TEXT_MUTED), label_col - 2))
-            for cell in shown:
-                done, total, active = picker(cell)
-                seg = scene_bar(done, total, bar_w, active=active)
-                line.append_text(pad_right(seg, col_w))
-            return line
-
-        ton_row = build_track_row("Ton", lambda c: (c.audio_done, c.audio_total, 0))
-        bild_row = build_track_row("Bild", lambda c: (c.frames_done, c.frames_total, 0))
-        film_row = build_track_row(
-            "Video",
-            lambda c: (
-                c.video_done + c.lipsync_done,
-                c.video_total + c.lipsync_total,
-                c.video_active,
-            ),
-        )
-        cut_row = build_track_row("Schnitt", lambda c: (1 if c.rendered else 0, 1, 0))
-
-        return [
-            self._boxed_row(width, header),
-            self._boxed_row(width, ton_row),
-            self._boxed_row(width, bild_row),
-            self._boxed_row(width, film_row),
-            self._boxed_row(width, cut_row),
-        ]
-
-    def _protokoll_rows(self, width: int, row_count: int = 4) -> list[Text]:
-        inner = max(20, width - 2)
-        entries = list(self.tracker.logs)[-row_count:]
-        style_map = {
-            "done": ("✓", EMERALD),
-            "milestone": ("★", GOLD),
-            "retry": ("↻", GOLD),
-            "warn": ("!", CRIMSON),
-            "info": ("·", TEXT_MUTED),
-        }
-        rows: list[Text] = []
-        for n in range(row_count):
-            if n < len(entries):
-                entry = entries[n]
-                icon, color = style_map.get(entry.kind, ("·", TEXT_MUTED))
-                line = Text(f"  {entry.timestamp}  ", style=TEXT_MUTED)
-                line.append(f"{icon}  ", style=color)
-                msg_style = TEXT_PRIMARY if entry.kind in ("milestone", "warn", "retry") else TEXT_MUTED
-                line.append(clip_text(entry.message, max(12, inner - 16)), style=msg_style)
-                rows.append(self._boxed_row(width, line))
-            elif n == 0 and not entries:
-                rows.append(self._boxed_row(width, Text("  Bereit · warte auf erste Ergebnisse ...", style=TEXT_MUTED)))
-            else:
-                rows.append(self._boxed_row(width, Text("")))
-        return rows
-
-    def _build_lines(self, width: int, height: int) -> list[Text]:
-        width = max(56, width)
-        two_cols = width >= 92
-        left_span = 45 if width >= 104 else 42
-
-        compact_header = height < 25
-        show_lower = height >= 25
-        show_log = height >= 31
-
-        lines: list[Text] = [self._top_border(width)]
-        lines.extend(self._header_rows(width, compact=compact_header))
-
-        if two_cols:
-            lines.append(self._divider(width, "Ablauf", split_col=left_span, right_label="Aktuell"))
-            right_span = max(20, width - 2 - left_span - 1)
-            left_rows = self._ablauf_lines(left_span)
-            right_rows = self._aktuell_lines(right_span)
-            for n in range(len(left_rows)):
-                lines.append(self._split_row(width, left_span, left_rows[n], right_rows[n]))
-        else:
-            lines.append(self._divider(width, "Aktuell"))
-            for row in self._aktuell_lines(width - 2):
-                lines.append(self._boxed_row(width, row))
-
-        if show_lower:
-            cells = self.tracker.scene_cells()
-            lower_title = "Szenen" if cells else "Autorenraum"
-            lines.append(
-                self._divider(
-                    width,
-                    lower_title,
-                    split_col=left_span if two_cols else None,
-                    join_bottom=two_cols,
-                )
-            )
-            if cells:
-                lines.extend(self._szenen_rows(width, cells))
-            else:
-                lines.extend(self._autorenraum_rows(width))
-
-        if show_log:
-            lines.append(
-                self._divider(
-                    width,
-                    "Protokoll",
-                    split_col=left_span if (two_cols and not show_lower) else None,
-                    join_bottom=(two_cols and not show_lower),
-                )
-            )
-            lines.extend(self._protokoll_rows(width, row_count=4))
-
-        lines.append(self._bottom_border(width))
-        if len(lines) > height:
-            return lines[:height]
-        return lines
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        width = options.max_width or console.size.width or 110
-        height = options.max_height or console.size.height or 34
-        rows = self._build_lines(width, max(1, height))
-        render_opts = options.update_width(width)
-        for n, row in enumerate(rows):
-            row.no_wrap = True
-            row.end = ""
-            yield from console.render(row, render_opts)
-            if n + 1 < len(rows):
-                yield Segment.line()
-
-
-def render_text(tracker: ProductionTracker, width: int = 120, height: int = 36) -> str:
-    buffer = StringIO()
-    console = Console(file=buffer, width=width, height=height, force_terminal=False, color_system=None)
-    console.print(StudioDashboard(tracker), end="")
-    return buffer.getvalue()
+    def show_events(self) -> None:
+        height = self.panels["events"].content_size.height
+        if height <= 0:
+            return
+        rows = []
+        for entry in list(self.tracker.logs)[-height:]:
+            color = {"warn": CORAL, "retry": GOLD, "milestone": CYAN, "done": GREEN}.get(entry.kind, MUTED)
+            rows.append(Text(entry.timestamp + "   ", MUTED).append("•  ", color).append(entry.message, WHITE))
+        self.show_lines("events", *(rows or [Text("Noch keine Meldungen in diesem Lauf", MUTED)]))
 
 
 class ProductionUI:
@@ -701,6 +343,10 @@ class ProductionUI:
 
     def item_done(self, stage: str, key: str = "") -> None:
         self.tracker.item_done(stage, key)
+        if stage == "write" and key in WRITE_STEPS:
+            elapsed = self.tracker.state.get("write_seconds") or {}
+            duration = f" · {format_clock(elapsed[key])}" if key in elapsed else ""
+            self.tracker.log(WRITE_STEPS[key][0] + duration, "done")
         self.refresh()
 
     def scene_rendered(self, scene_index: int) -> None:
@@ -773,67 +419,39 @@ class PlainUI(ProductionUI):
 class LiveUI(ProductionUI):
     def __init__(self, tracker: ProductionTracker) -> None:
         super().__init__(tracker)
-        self.console = Console()
-        self.dashboard = StudioDashboard(tracker)
-        self._screen = Screen(self.dashboard, style=Style.null())
-        self._live: Live | None = None
-        self._ticker: asyncio.Task | None = None
-        self._last_draw = 0.0
+        self.app = StudioApp(tracker)
+        self.refresh_pending = False
+        self.task: asyncio.Task | None = None
 
-    async def _tick_loop(self) -> None:
-        while True:
-            await asyncio.sleep(0.5)
-            self._draw(force=True)
-
-    def _draw(self, force: bool = False) -> None:
-        if self._live is None:
-            return
-        now = time.monotonic()
-        if not force and (now - self._last_draw) < 0.2:
-            return
-        self._last_draw = now
-        self._live.update(self._screen, refresh=True)
-
-    def __enter__(self) -> "LiveUI":
-        self._live = Live(
-            self._screen,
-            console=self.console,
-            screen=True,
-            auto_refresh=False,
-        )
-        self._live.__enter__()
-        self._draw(force=True)
-        try:
-            loop = asyncio.get_running_loop()
-            self._ticker = loop.create_task(self._tick_loop())
-        except RuntimeError:
-            self._ticker = None
+    async def __aenter__(self) -> "LiveUI":
+        self.app.owner = asyncio.current_task()
+        self.task = asyncio.create_task(self.app.run_async(mouse=False))
+        self.task.add_done_callback(lambda task: self.app.started.set())
+        await self.app.started.wait()
+        if self.task.done():
+            await self.task
+            raise RuntimeError("Terminal konnte nicht gestartet werden")
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
-        if self._ticker is not None:
-            self._ticker.cancel()
-            self._ticker = None
-        if exc_type is not None and not self.tracker.failed_message:
-            label = "Abgebrochen durch Benutzer" if exc_type is KeyboardInterrupt else f"Fehler: {exc}"
-            self.tracker.fail(label)
-        if self._live is not None:
-            self._draw(force=True)
-            self._live.__exit__(exc_type, exc, tb)
-            self._live = None
-            self.console.print(self.dashboard)
-
     async def __aexit__(self, exc_type, exc, tb) -> None:
-        ticker = self._ticker
-        self._ticker = None
-        if ticker is not None:
-            ticker.cancel()
-            with suppress(asyncio.CancelledError):
-                await ticker
-        self.__exit__(exc_type, exc, tb)
+        self.app.exit()
+        if self.task is not None:
+            await self.task
+        if exc_type is asyncio.CancelledError and self.app.owner is None:
+            raise SystemExit("Abgebrochen. Der gespeicherte Fortschritt bleibt erhalten.") from None
+        if exc_type is None:
+            elapsed = format_clock(self.tracker.elapsed_seconds())
+            _, cost, _ = self.tracker.cost_display()
+            print(f"✓  {self.tracker.state.directory.name}  ·  {elapsed}  ·  {cost:.2f} €")
 
     def refresh(self) -> None:
-        self._draw(force=False)
+        if self.app.is_running and not self.refresh_pending:
+            self.refresh_pending = True
+            self.app.call_after_refresh(self.draw)
+
+    def draw(self) -> None:
+        self.refresh_pending = False
+        self.app.refresh_status()
 
 
 class NullUI(ProductionUI):
@@ -843,7 +461,7 @@ class NullUI(ProductionUI):
 
 
 def _supports_live() -> bool:
-    return sys.stdout.isatty() and not Console().is_dumb_terminal
+    return sys.stdin.isatty() and sys.stdout.isatty() and not Console().is_dumb_terminal
 
 
 def create_ui(
@@ -871,36 +489,17 @@ async def run_demo(step_delay: float = 0.35) -> None:
 
         async with ui:
             ui.stage_start("write")
-            demo_steps: list[tuple[str, str, float, dict]] = [
-                (
-                    "ideas",
-                    "6 Ideen",
-                    0.32,
-                    {
-                        "pitches": [
-                            {
-                                "title": "Der Notdienst von gestern",
-                                "logline": "Eine Apothekerin gibt nachts ein Medikament gegen ein Rezept aus, das erst am nächsten Morgen ausgestellt wird.",
-                                "rule": "Die Nachtklappe verbindet zwei aufeinanderfolgende Nächte.",
-                                "story": "Mara hat Notdienst.",
-                            }
-                        ]
-                    },
-                ),
-                ("choice", "Auswahl", 0.14, {"chosen": 0, "reason": "Ende nicht erraten"}),
-                ("first_draft", "Drehbuch", 0.54, {"ok": True}),
-                ("listening", "Hörprobe", 0.16, {"ok": True}),
-            ]
-            for key, label, cost, payload in demo_steps:
+            for key in tracker.write_steps():
+                label = WRITE_STEPS[key][0]
                 ui.substep("write", key, label)
-                ui.worker_start(f"w:{key}", "write", label, "Autorenraum", pool="llm")
-                await asyncio.sleep(step_delay * 2)
-                ui.worker_done(f"w:{key}")
-                state.set(key, payload)
-                state.add_cost("write", key, cost)
+                tracker.stream_progress("Anfrage angenommen", 0)
+                await asyncio.sleep(step_delay)
+                tracker.stream_progress("Antwort", 528)
+                ui.refresh()
+                await asyncio.sleep(step_delay)
+                state.set(key, {"ok": True})
+                state.add_cost("write", key, 0.16)
                 ui.item_done("write", key)
-                if key == "choice":
-                    ui.log("Gewählt: „Der Notdienst von gestern“", kind="milestone")
 
             characters = [
                 Character(id="mara", name="Mara", role="Apothekerin", age=41, gender="female", appearance="a", wardrobe="w", voice="v"),
@@ -925,21 +524,21 @@ async def run_demo(step_delay: float = 0.35) -> None:
                 scenes=scenes,
             )
             state.set("screenplay", episode.model_dump())
-            ui.log("Drehbuch fertig: „Der Notdienst von gestern“ (4 Szenen)", kind="milestone")
+            ui.log("Drehbuch fertig · 4 Szenen", kind="milestone")
             ui.stage_done("write")
 
             ui.stage_start("design")
             ui.stage_start("voices")
             for char in characters:
-                ui.worker_start(f"v:{char.id}", "voices", f"Stimme: {char.name}", "ElevenLabs Voice Design", pool="voice")
-            ui.worker_start("img:sheet:mara", "design", "sheet:mara", "Generiere 1K", pool="image")
-            ui.worker_start("img:plate:apotheke", "design", "plate:apotheke", "Generiere 1K", pool="image")
+                ui.worker_start(f"v:{char.id}", "voices", "Figurenstimme", "ElevenLabs Voice Design", pool="voice")
+            ui.worker_start("img:sheet:mara", "design", "Figurenbild", "Generiere 1K", pool="image")
+            ui.worker_start("img:plate:apotheke", "design", "Ortsbild", "Generiere 1K", pool="image")
             await asyncio.sleep(step_delay * 2)
             for char in characters:
                 ui.worker_done(f"v:{char.id}")
                 state.set_artifact(f"voice:{char.id}", {"voice_id": char.id})
                 ui.item_done("voices", f"voice:{char.id}")
-            ui.log("Stimmen für Mara und Henning angelegt", kind="done")
+            ui.log("Zwei Stimmen angelegt", kind="done")
             ui.stage_done("voices")
 
             ui.stage_start("record")
@@ -991,7 +590,7 @@ async def run_demo(step_delay: float = 0.35) -> None:
                 "keyframe:2:0", "keyframe:2:1", "keyframe:3:0", "keyframe:3:1",
             ]
             for n, key in enumerate(frame_keys):
-                ui.worker_start(f"img:{key}", "frames", key, "Generiere & Prüfe", pool="image")
+                ui.worker_start(f"img:{key}", "frames", "Szenenbild", "Generieren und prüfen", pool="image")
                 await asyncio.sleep(step_delay * 0.7)
                 ui.worker_done(f"img:{key}")
                 state.add_cost("images", key, 0.05)
@@ -1040,6 +639,6 @@ async def run_demo(step_delay: float = 0.35) -> None:
             ui.mark_final_mix_done()
             ui.mark_voices_cleaned()
             state.set("output", "der-notdienst-von-gestern.mp4")
-            ui.log("Fertig: der-notdienst-von-gestern.mp4", kind="milestone")
+            ui.log("Fertige Folge gespeichert", kind="milestone")
             ui.stage_done("render")
             ui.finish()

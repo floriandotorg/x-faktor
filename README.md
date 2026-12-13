@@ -72,6 +72,12 @@ uv run xfaktor selftest
 
 ## Benutzung
 
+Im Terminal zeigt Textual den Fortschritt, die geschätzte Restzeit und die Kosten. Titel, Handlung und Auflösung bleiben während der Produktion verborgen. Das Protokoll steht unter der Übersicht. Bei wenig Platz bleibt die letzte Meldung sichtbar. `Ctrl+C` bricht ab. Für die Textausgabe gibt es `--plain`. Mit `uv run xfaktor demo` kannst du die Anzeige ohne API-Aufrufe ausprobieren.
+
+Bei Drehbuch und Regie zeigt die Oberfläche die letzte Aktivität der Verbindung und die Anzahl empfangener Zeichen. Lebenszeichen der Verbindung verlängern das Zeitlimit für die Antwort nicht. Nach 90 Sekunden ohne Fortschritt wird die Restzeit als unklar markiert. Nach 20 Minuten ohne Fortschritt endet der Anfrageversuch. Die Pipeline versucht es höchstens zweimal erneut. Bei einem Timeout beim Schreiben sinkt der Denkaufwand für weitere Versuche von `high` auf `medium`. Erledigte Schritte bleiben gespeichert.
+
+Die Restzeit gilt bis zur gewählten letzten Stufe. Der Autorenraum speichert die Dauer jedes Schritts in `state.json` und schätzt sie für neue Folgen anhand des Medians der letzten Läufe. Für Schritte ohne Messwerte gelten Startwerte. Bis zur Hörprobe fließt eine mögliche zweite Fassung mit halber Dauer ein.
+
 ```sh
 uv run xfaktor
 ```

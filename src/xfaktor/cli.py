@@ -13,7 +13,7 @@ from xfaktor import config
 from xfaktor.pipeline import STAGES, Pipeline, estimate_summary
 from xfaktor.planning import usd_to_eur
 from xfaktor.state import EpisodeState, latest_unfinished, unfinished
-from xfaktor.tui import LiveUI, create_ui
+from xfaktor.tui import create_ui
 
 COMMANDS = {"run", "new", "render", "redo", "status", "list", "cleanup-voices", "selftest", "demo", "-h", "--help"}
 
@@ -70,11 +70,10 @@ async def run_pipeline(state: EpisodeState, args: argparse.Namespace) -> None:
                 await pipeline.close()
     except Exception as error:
         raise SystemExit(f"\nAbgebrochen: {error}\nEinfach erneut 'uv run xfaktor' aufrufen, dann geht es dort weiter.")
-    if isinstance(ui, LiveUI):
-        if output := state.get("output"):
-            print(f"Fertige Folge: {state.file(output)}")
-        elif state.file("drehbuch.md").exists():
-            print(f"Drehbuch: {state.file('drehbuch.md')}")
+    if output := state.get("output"):
+        print(f"Fertige Folge: {state.file(output)}")
+    elif state.file("drehbuch.md").exists():
+        print(f"Drehbuch: {state.file('drehbuch.md')}")
 
 
 async def run(args: argparse.Namespace) -> None:
@@ -110,8 +109,7 @@ async def render(args: argparse.Namespace) -> None:
         ui.mark_voices_cleaned()
         ui.stage_done("render")
         ui.finish()
-    if isinstance(ui, LiveUI):
-        print(f"Fertige Folge: {output}")
+    print(f"Fertige Folge: {output}")
 
 
 async def redo(args: argparse.Namespace) -> None:
