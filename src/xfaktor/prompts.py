@@ -67,6 +67,8 @@ speakers: two to six short, sharp lines. No phone calls, no voices from off scre
 narration line is usually 40 to 70 words.
 - Cast of 2 to 4 characters, silent ones included. Every person who is seen is one of them: no extras, no crowds, \
 no groups. People who are only mentioned stay off screen.
+- Every character is an adult of 18 or older, because voices and pictures of children cannot be produced. A child \
+may be talked about, but is never seen or heard.
 - 2 to 4 locations, each one concrete room or place. Each character wears one outfit for the whole episode.
 - Everything spoken is German. Write for the ear: short sentences, concrete images.
 

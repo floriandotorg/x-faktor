@@ -112,13 +112,12 @@ async def list_episodes(_: argparse.Namespace) -> None:
 
 async def cleanup_voices(args: argparse.Namespace) -> None:
     from xfaktor.elevenlabs import ElevenLabs
+    from xfaktor.pipeline import delete_voices
 
     state = episode_state(args.episode)
     client = ElevenLabs()
     try:
-        for key in [k for k in state.data["artifacts"] if k.startswith("voice:")]:
-            await client.delete_voice(state.artifact(key)["voice_id"])
-            print(f"Stimme gelöscht: {key}")
+        print(f"{await delete_voices(state, client)} Stimmen gelöscht")
     finally:
         await client.close()
 

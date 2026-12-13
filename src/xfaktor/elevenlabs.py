@@ -8,6 +8,10 @@ from xfaktor.config import LANGUAGE_CODE, TTS_MODEL, TTS_USD_PER_1K_CHARS, VOICE
 API = "https://api.elevenlabs.io/v1"
 
 
+class BlockedError(RuntimeError):
+    pass
+
+
 class ElevenLabs:
     def __init__(self) -> None:
         self.client = httpx.AsyncClient(headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, timeout=300)
@@ -23,6 +27,8 @@ class ElevenLabs:
         else:
             body["auto_generate_text"] = True
         design = await self.client.post(f"{API}/text-to-voice/design", json=body)
+        if "blocked_generation" in design.text:
+            raise BlockedError(f"ElevenLabs lehnt diese Stimmbeschreibung aus Sicherheitsgründen ab: {description}")
         if design.is_error:
             raise RuntimeError(f"Voice Design fehlgeschlagen: {design.status_code} {design.text}")
         self.last_headers = dict(design.headers)

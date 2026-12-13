@@ -81,3 +81,8 @@ def test_transcript_contains_only_what_the_audience_hears() -> None:
     assert "Scene 1, Laden. Anna (voice-over): Es begann im Laden." in text
     assert "Bert: Das wissen Sie doch." in text
     assert episode.scenes[0].action not in text
+
+
+def test_children_are_rejected_because_their_voices_cannot_be_produced() -> None:
+    with_child = screenplay([narration()]).model_copy(update={"characters": [character("anna"), character("kind", age=7)]})
+    assert any("'Kind' is 7" in p and "adult" in p for p in validate_screenplay(with_child))

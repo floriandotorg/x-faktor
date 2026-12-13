@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from xfaktor import config, prompts
 from xfaktor.claude import Claude, RefusalError
-from xfaktor.elevenlabs import ElevenLabs
+from xfaktor.elevenlabs import BlockedError, ElevenLabs
 from xfaktor.ingredients import draw
 from xfaktor.media import claude_image, duration
 from xfaktor.models import (
@@ -32,6 +32,7 @@ SCENES = (5, 10)
 MAX_CAST = 4
 MAX_LOCATIONS = 4
 SCRIPT_ATTEMPTS = 3
+ADULT_AGE = 18
 
 
 def audio_tags(text: str) -> list[str]:
@@ -67,6 +68,11 @@ def validate_screenplay(screenplay: Screenplay) -> list[str]:
                 f"Scene {s}: '{speaker}' speaks but is not present in the scene"
                 for speaker in sorted(speakers - set(scene.characters))
             ]
+    problems += [
+        f"'{c.name}' is {c.age}: every character must be an adult, because voices of children cannot be produced"
+        for c in screenplay.characters
+        if c.age < ADULT_AGE
+    ]
     narrators = sorted({scene.lines[0].speaker for scene in screenplay.scenes if scene.kind == "narration" and scene.lines})
     if len(narrators) > 1:
         problems.append(f"The episode needs exactly one narrator, found {narrators}")
@@ -213,6 +219,10 @@ class Pipeline:
 
         output = await render_episode(self.state)
         self.state.set("output", str(output.relative_to(self.state.directory)))
+        try:
+            print(f"{await delete_voices(self.state, self.elevenlabs)} Stimmen bei ElevenLabs gelöscht")
+        except Exception as error:
+            print(f"Stimmen nicht gelöscht ({error}). Nachholen: uv run xfaktor cleanup-voices {self.state.directory.name}")
 
     async def checkpoint(self, key: str, label: str, produce: Callable[[], Awaitable[tuple[Any, float]]]) -> Any:
         if (saved := self.state.get(key)) is not None:
@@ -322,7 +332,6 @@ class Pipeline:
 
     async def voices(self) -> None:
         screenplay = self.screenplay
-        speaking = {l.speaker for scene in screenplay.scenes for l in scene.lines}
 
         async def design(character_id: str) -> None:
             key = f"voice:{character_id}"
@@ -339,11 +348,12 @@ class Pipeline:
                     labels={"project": "xfaktor", "episode": self.state.directory.name},
                 ),
                 f"Stimme {character.name}",
+                fatal=(BlockedError,),
             )
             self.state.set_artifact(key, {"voice_id": voice_id})
             print(f"Stimme für {character.name} angelegt")
 
-        await gather_all([design(c) for c in sorted(speaking)], "voices")
+        await gather_all([design(c) for c in speakers_to_record(screenplay, self.state)], "voices")
 
     async def record(self) -> None:
         screenplay = self.screenplay
@@ -555,6 +565,25 @@ class Pipeline:
             print(f"Video fertig: Szene {s} Shot {k}")
 
         await gather_all([shoot(s, k) for s, durations in plan.items() for k in range(len(durations))], "film")
+
+
+def speakers_to_record(screenplay: Screenplay, state: EpisodeState) -> list[str]:
+    return sorted(
+        {
+            line.speaker
+            for s, scene in enumerate(screenplay.scenes)
+            for n, line in enumerate(scene.lines)
+            if not state.artifact(f"line:{s}:{n}")
+        }
+    )
+
+
+async def delete_voices(state: EpisodeState, client: ElevenLabs) -> int:
+    keys = sorted(k for k in state.data["artifacts"] if k.startswith("voice:"))
+    for key in keys:
+        await client.delete_voice(state.artifact(key)["voice_id"])
+        state.forget(key)
+    return len(keys)
 
 
 def previous_loglines() -> list[str]:

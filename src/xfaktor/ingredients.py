@@ -17,14 +17,14 @@ CATEGORIES: dict[str, list[str]] = {
         "a lighthouse turned holiday flat", "an allotment garden colony", "a wedding in a castle hotel",
     ],
     "protagonist": [
-        "a teenage paperboy", "an ambitious estate agent", "a debt collector", "a children's party clown",
-        "a night-shift taxi driver", "a disgraced TV chef", "a twelve-year-old chess prodigy",
+        "a newspaper deliverer on the night round", "an ambitious estate agent", "a debt collector", "a children's party clown",
+        "a night-shift taxi driver", "a disgraced TV chef", "a washed-up former chess prodigy",
         "a lottery winner", "a wedding photographer", "a pathologist", "a con man posing as a medium",
         "a bored security guard", "a long-haul truck driver", "a police diver", "a florist with a secret",
         "a priest who has lost his faith", "a radio DJ", "an influencer chasing views",
         "a professional mourner", "a locksmith", "a bus driver on the last route", "a pig farmer",
         "a former boxing champion", "a hotel night porter", "a driving instructor", "a tax inspector",
-        "a schoolgirl who runs a betting ring", "a hairdresser", "a magician's assistant", "a ferry captain",
+        "a school caretaker who runs a betting ring", "a hairdresser", "a magician's assistant", "a ferry captain",
     ],
     "tone": [
         "darkly comic", "pulpy and lurid", "melancholic and tender", "paranoid thriller", "grotesque",
@@ -36,7 +36,7 @@ CATEGORIES: dict[str, list[str]] = {
         "the supernatural rewards the wrong person", "an echo across decades repeats itself",
         "a mistaken identity changes everything", "the victim was the villain",
         "the protagonist caused it all in the first place", "a happy ending turns sinister",
-        "a sinister setup turns into a miracle", "an animal or child knew all along",
+        "a sinister setup turns into a miracle", "an animal or an outsider knew all along",
         "an impossibly precise coincidence", "the ending reveals a second, bigger mystery",
     ],
     "motif": [

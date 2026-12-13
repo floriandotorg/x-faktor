@@ -91,7 +91,7 @@ uv run xfaktor cleanup-voices <id>
 - `new` startet eine neue Folge, auch wenn noch eine unfertige existiert.
 - Dialogbilder bekommen Lippenbewegungen (talkinghead, lokal, kostenlos). `--no-lipsync` schaltet das für eine neue Folge ab. Klappt es bei einem Bild nicht, etwa weil kein Gesicht erkannt wird, bleibt es dort bei der Kamerafahrt. Fertige Lip-Sync-Clips werden in `episodes/<id>/lipsync/` zwischengespeichert, ein neuer Schnitt rechnet sie nicht noch einmal.
 - `redo` verwirft Teile (Präfixe wie `still:5:`, `video:3:` oder `direction`), danach erzeugt `uv run xfaktor --episode <id>` sie neu.
-- Voice Design legt pro Folge neue Stimmen bei ElevenLabs an. `cleanup-voices` löscht sie, wenn die Folge fertig ist, damit die Stimmplätze nicht volllaufen.
+- Voice Design legt pro Folge neue Stimmen bei ElevenLabs an. Nach dem Schnitt werden sie automatisch gelöscht, damit die Stimmplätze nicht volllaufen. `cleanup-voices` löscht die Stimmen einer abgebrochenen Folge von Hand. Wer bei einer fertigen Folge Zeilen neu einsprechen lässt, bekommt dafür neu entworfene Stimmen.
 
 ## Archiv
 

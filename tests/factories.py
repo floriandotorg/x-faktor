@@ -1,9 +1,9 @@
 from xfaktor.models import Character, Line, Location, Scene, Screenplay
 
 
-def character(id: str, name: str = "") -> Character:
+def character(id: str, name: str = "", age: int = 40) -> Character:
     return Character(
-        id=id, name=name or id.title(), role="x", age=40, gender="female", appearance=f"face of {id}",
+        id=id, name=name or id.title(), role="x", age=age, gender="female", appearance=f"face of {id}",
         wardrobe=f"coat of {id}", voice="x",
     )
 
