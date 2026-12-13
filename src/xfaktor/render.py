@@ -18,7 +18,7 @@ AUDIO_OUT = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
 FADE = 0.4
 VOICE_DELAY = 0.3
 LINE_GAP = 0.35
-TALKINGHEAD_SLOTS = asyncio.Semaphore(2)
+TALKINGHEAD_SLOTS = asyncio.Semaphore(config.LIPSYNC_CONCURRENCY)
 DUCK = "sidechaincompress=threshold=0.02:ratio=6:attack=15:release=400"
 
 

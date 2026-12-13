@@ -34,7 +34,7 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 
 - Character Sheets und Ortsbilder entstehen gleichzeitig mit Stimmen, Aufnahmen und Regieplan, weil sie nur das Drehbuch brauchen.
 - Bis zu `IMAGE_CONCURRENCY` (8) Bilder entstehen gleichzeitig.
-- Sobald die Standbilder einer Dialogszene fertig sind, rechnet talkinghead lokal die Lippenbewegungen, während die übrigen Bilder und die Videos noch entstehen. Der Schnitt findet sie dann fertig vor.
+- Sobald die Standbilder einer Dialogszene fertig sind, berechnet talkinghead lokal die Lippenbewegungen für bis zu vier Dialogzeilen gleichzeitig. Das Limit gilt über alle Szenen hinweg und lässt sich mit `LIPSYNC_CONCURRENCY` in `src/xfaktor/config.py` anpassen.
 
 Jede Stufe speichert ihren Stand in `episodes/<id>/state.json`. Nach einem Abbruch macht `uv run xfaktor` dort weiter, ohne Fertiges erneut zu bezahlen.
 
