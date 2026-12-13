@@ -4,12 +4,16 @@ import random
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
 
 from xfaktor import config, prompts
 from xfaktor.claude import Claude, RefusalError
 from xfaktor.elevenlabs import ElevenLabs
+from xfaktor.ingredients import draw
 from xfaktor.media import claude_image, duration
-from xfaktor.models import Direction, ImageCheck, Location, Scene, Screenplay
+from xfaktor.models import Direction, ImageCheck, Location, Pitch, Pitches, PitchVerdict, Scene, Screenplay
 from xfaktor.openrouter import OpenRouter
 from xfaktor.planning import estimate_video_seconds, fit_shots, shot_count_range, shot_durations, usd_to_eur
 from xfaktor.retry import retry
@@ -139,6 +143,13 @@ class Pipeline:
                 print("Angehalten. Weiter mit: uv run xfaktor")
                 return
 
+    async def say(self, model: str, effort: str, system: str, content: str, tools: list[dict] | None = None):
+        return await retry(
+            lambda: self.claude.text(model, effort, system, content, tools),
+            f"Claude {model}",
+            fatal=(RefusalError,),
+        )
+
     async def ask(self, model: str, effort: str, system: str, content, output, max_tokens: int = 64000):
         return await retry(
             lambda: self.claude.structured(model, effort, system, content, output, max_tokens),
@@ -152,22 +163,97 @@ class Pipeline:
         output = await render_episode(self.state)
         self.state.set("output", str(output.relative_to(self.state.directory)))
 
+    async def checkpoint(self, key: str, label: str, produce: Callable[[], Awaitable[tuple[Any, float]]]) -> Any:
+        if (saved := self.state.get(key)) is not None:
+            return saved
+        print(f"{label} ...")
+        value, cost = await produce()
+        stored = value.model_dump() if isinstance(value, BaseModel) else value
+        self.state.add_cost("write", key, cost)
+        self.state.set(key, stored)
+        return stored
+
     async def write(self) -> None:
         if self.state.get("screenplay"):
             return
-        brief = self.state.get("brief")
-        protagonist = f"a {random.choice(['woman', 'man', 'girl', 'boy'])} aged about {random.randint(8, 85)}"
-        request = prompts.writer_request(brief["theme"], protagonist, previous_loglines())
-        for attempt in range(2):
-            screenplay, cost = await self.ask(config.WRITER_MODEL, "high", prompts.WRITER_SYSTEM, request, Screenplay)
-            self.state.add_cost("write", f"screenplay:{attempt}", cost)
+        brief = self.state.get("brief") or {}
+        rng = random.Random()
+        if self.state.get("is_true") is None:
+            self.state.set("is_true", rng.random() < 0.5)
+        is_true = self.state.get("is_true")
+        if self.state.get("ingredients") is None:
+            self.state.set("ingredients", draw(config.PITCH_COUNT, rng))
+        previous = previous_loglines()
+
+        research = ""
+        if brief.get("research") and is_true:
+            research = await self.checkpoint(
+                "research",
+                "Recherche echter Fälle",
+                lambda: self.say(
+                    config.RESEARCH_MODEL, "medium", prompts.RESEARCH_SYSTEM,
+                    prompts.research_request(config.PITCH_COUNT, previous), tools=[config.WEB_SEARCH_TOOL],
+                ),
+            )
+
+        pitches = Pitches.model_validate(
+            await self.checkpoint(
+                "pitches",
+                f"{config.PITCH_COUNT} Pitches",
+                lambda: self.ask(
+                    config.WRITER_MODEL, "high", prompts.WRITERS_ROOM,
+                    prompts.pitch_request(
+                        config.PITCH_COUNT, self.state.get("ingredients"), brief.get("theme", ""), is_true, research, previous
+                    ),
+                    Pitches,
+                ),
+            )
+        )
+        listing = pitches_markdown(pitches)
+        verdict = PitchVerdict.model_validate(
+            await self.checkpoint(
+                "verdict",
+                "Auswahl",
+                lambda: self.ask(config.CRITIC_MODEL, "high", prompts.CRITIC_SYSTEM, prompts.verdict_request(listing), PitchVerdict),
+            )
+        )
+        chosen = pitches.pitches[min(max(verdict.chosen, 0), len(pitches.pitches) - 1)]
+        self.state.file("autorenraum.md").write_text(writers_room_markdown(pitches, verdict, is_true))
+        print(f"Gewählt: „{chosen.title}“: {chosen.logline}")
+
+        draft = await self.checkpoint(
+            "draft",
+            "Erster Entwurf",
+            lambda: self.say(
+                config.WRITER_MODEL, "high", prompts.WRITERS_ROOM,
+                prompts.draft_request(pitch_markdown(chosen), verdict.improvements, is_true),
+            ),
+        )
+        notes = await self.checkpoint(
+            "notes",
+            "Script Doctor",
+            lambda: self.say(config.CRITIC_MODEL, "high", prompts.DOCTOR_SYSTEM, f"Give your notes on this screenplay:\n\n{draft}"),
+        )
+        script = await self.checkpoint(
+            "script",
+            "Überarbeitung",
+            lambda: self.say(config.WRITER_MODEL, "high", prompts.WRITERS_ROOM, prompts.revise_request(draft, notes)),
+        )
+        with self.state.file("autorenraum.md").open("a") as file:
+            file.write(f"\n## Erster Entwurf\n\n{draft}\n\n## Notizen des Script Doctors\n\n{notes}\n")
+
+        request = prompts.convert_request(script)
+        for attempt in range(3):
+            screenplay, cost = await self.ask(config.CONVERTER_MODEL, "medium", prompts.CONVERTER_SYSTEM, request, Screenplay)
+            self.state.add_cost("write", f"convert:{attempt}", cost)
             problems = validate_screenplay(screenplay)
             if not problems:
                 break
-            print("Drehbuch hat Fehler, zweiter Versuch:", *problems, sep="\n- ")
-            request += "\n\nA previous draft had these structural problems, avoid them:\n" + "\n".join(problems)
+            print("Umwandlung hat Fehler, neuer Versuch:", *problems, sep="\n- ")
+            request += "\n\nA previous conversion had these problems, fix them:\n" + "\n".join(problems)
         else:
-            raise RuntimeError("Drehbuch ist auch im zweiten Versuch fehlerhaft")
+            raise RuntimeError("Drehbuch ließ sich auch nach drei Versuchen nicht sauber umwandeln")
+        screenplay = screenplay.model_copy(update={"is_true": is_true})
         self.state.set("screenplay", screenplay.model_dump())
         self.state.file("drehbuch.md").write_text(screenplay_markdown(screenplay))
         print(f"„{screenplay.title}“: {screenplay.logline}")
@@ -388,6 +474,27 @@ def previous_loglines() -> list[str]:
         if screenplay:
             loglines.append(screenplay["logline"])
     return loglines
+
+
+def pitch_markdown(pitch: Pitch) -> str:
+    return f"### {pitch.title}\n\n{pitch.logline}\n\n{pitch.story}\n\nWendung: {pitch.twist}\n\nWarum neu: {pitch.why_fresh}"
+
+
+def pitches_markdown(pitches: Pitches) -> str:
+    return "\n\n".join(f"## Pitch {n}\n\n{pitch_markdown(p)}" for n, p in enumerate(pitches.pitches))
+
+
+def writers_room_markdown(pitches: Pitches, verdict: PitchVerdict, is_true: bool) -> str:
+    scores = "\n".join(
+        f"- Pitch {s.index}: Originalität {s.originality}, Überraschung {s.surprise}, Wucht {s.emotional_punch}, "
+        f"Bilder {s.visual_potential}. {s.comment}"
+        for s in verdict.scores
+    )
+    return (
+        f"# Autorenraum\n\nAuflösung am Ende: {'wahr' if is_true else 'falsch'}\n\n{pitches_markdown(pitches)}\n\n"
+        f"## Bewertung\n\n{scores}\n\nGewählt: Pitch {verdict.chosen}. {verdict.reason}\n\n"
+        f"Verbesserungen: {verdict.improvements}\n"
+    )
 
 
 def screenplay_markdown(screenplay: Screenplay) -> str:

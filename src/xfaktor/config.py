@@ -5,6 +5,9 @@ EPISODES_DIR = ROOT / "episodes"
 ASSETS_DIR = ROOT / "assets"
 
 WRITER_MODEL = "claude-fable-5-2"
+CRITIC_MODEL = "claude-opus-5-5"
+CONVERTER_MODEL = "claude-sonnet-5-5"
+RESEARCH_MODEL = "claude-sonnet-5-5"
 DIRECTOR_MODEL = "claude-sonnet-5-5"
 CHECKER_MODEL = "claude-sonnet-5-5"
 IMAGE_MODEL = "google/gemini-nano-banana-3"
@@ -17,13 +20,19 @@ LANGUAGE_CODE = "de"
 
 CLAUDE_PRICES_USD_PER_MTOK = {
     "claude-fable-5-2": (8.0, 40.0),
+    "claude-opus-5-5": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
 }
+WEB_SEARCH_USD = 0.01
+WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 10}
+PITCH_COUNT = 8
 VIDEO_USD_PER_SECOND = 0.023172
 TTS_USD_PER_1K_CHARS = 0.08
 USD_PER_EUR = 1.15
 
 INTRO_SHOT_SECONDS = 4
+LIPSYNC = True
+TALKINGHEAD = "talkinghead"
 MAX_IMAGE_ATTEMPTS = 3
 MAX_CHARACTERS_PER_IMAGE = 4
 

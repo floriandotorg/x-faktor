@@ -69,8 +69,9 @@ class Shot(Strict):
 class Still(Strict):
     speaker: str = Field(description="Character id of the speaker")
     framing: str = Field(
-        description="English image prompt: shot size and angle on the speaker in the scene, e.g. close-up, "
-        "over-the-shoulder; describe expression and pose"
+        description="English image prompt for the speaker, who will be lip-synced: frontal or slight three-quarter "
+        "close-up or medium close-up, face large and sharp, mouth closed, listeners out of frame or only as a blurred "
+        "shoulder; describe expression and pose"
     )
 
 
@@ -89,3 +90,31 @@ class Direction(Strict):
 class ImageCheck(Strict):
     ok: bool
     issue: str = Field(description="Empty if ok, otherwise a short English correction for the image prompt")
+
+
+class Pitch(Strict):
+    title: str
+    logline: str = Field(description="One surprising sentence in the story language")
+    story: str = Field(description="Five to eight sentences: setup, escalation, twist, final image. Story language")
+    twist: str = Field(description="The twist in one or two sentences, story language")
+    why_fresh: str = Field(description="Why an audience will not see this coming, story language")
+
+
+class Pitches(Strict):
+    pitches: list[Pitch]
+
+
+class PitchScore(Strict):
+    index: int
+    originality: int = Field(description="1 to 10")
+    surprise: int = Field(description="1 to 10, how unguessable the twist is")
+    emotional_punch: int = Field(description="1 to 10")
+    visual_potential: int = Field(description="1 to 10, memorable images that work as stills and short b-roll")
+    comment: str
+
+
+class PitchVerdict(Strict):
+    scores: list[PitchScore]
+    chosen: int = Field(description="Index of the pitch to produce")
+    reason: str
+    improvements: str = Field(description="Concrete ideas to make the chosen pitch bolder and more surprising")

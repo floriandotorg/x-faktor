@@ -32,9 +32,9 @@ def resolve_theme(idea: str | None, theme: str) -> str:
     return "\n".join(parts)
 
 
-def create_episode(theme: str) -> EpisodeState:
+def create_episode(theme: str, research: bool, lipsync: bool) -> EpisodeState:
     state = EpisodeState(config.EPISODES_DIR / f"{datetime.now():%Y-%m-%d-%H%M}-{secrets.token_hex(2)}")
-    state.set("brief", {"theme": theme})
+    state.set("brief", {"theme": theme, "research": research, "lipsync": lipsync})
     print(f"Neue Folge: {state.directory.name}" + (f"\nVorgabe: {theme}" if theme else ""))
     return state
 
@@ -53,18 +53,18 @@ async def run(args: argparse.Namespace) -> None:
     theme = resolve_theme(args.idea, args.theme)
     if args.episode:
         state = episode_state(args.episode)
-    elif theme:
-        state = create_episode(theme)
+    elif theme or args.research:
+        state = create_episode(theme, args.research, not args.no_lipsync)
     elif directory := latest_unfinished(config.EPISODES_DIR):
         state = EpisodeState(directory)
         print(f"Setze unfertige Folge fort: {directory.name}")
     else:
-        state = create_episode("")
+        state = create_episode("", False, not args.no_lipsync)
     await run_pipeline(state, args)
 
 
 async def new(args: argparse.Namespace) -> None:
-    await run_pipeline(create_episode(resolve_theme(args.idea, args.theme)), args)
+    await run_pipeline(create_episode(resolve_theme(args.idea, args.theme), args.research, not args.no_lipsync), args)
 
 
 async def render(args: argparse.Namespace) -> None:
@@ -132,6 +132,10 @@ async def selftest(args: argparse.Namespace) -> None:
 def add_run_options(command: argparse.ArgumentParser) -> None:
     command.add_argument("idea", nargs="?", help="Optional: Thema, Idee oder kurzer Text, auch ein Pfad zu einer Textdatei")
     command.add_argument("--theme", default="", help="Zusätzliche Vorgaben für eine neue Folge")
+    command.add_argument(
+        "--research", action="store_true", help="Wahre Folgen auf echten, per Websuche gefundenen Fällen aufbauen"
+    )
+    command.add_argument("--no-lipsync", action="store_true", help="Dialogbilder ohne Lippenbewegung, nur Kamerafahrt")
     command.add_argument("--stop-after", choices=STAGES, default="render", help="Nach dieser Stufe anhalten")
 
 
