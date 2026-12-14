@@ -32,7 +32,7 @@ def test_other_shot_counts_than_suggested_are_accepted() -> None:
 
 def test_too_few_shots_for_a_long_narration_are_rejected() -> None:
     problems = validate_direction(direction(narration_shots=1), EPISODE, {0: 40.0})
-    assert any("at least 6 shots" in p for p in problems)
+    assert any("at least 7 shots" in p for p in problems)
 
 
 def test_missing_master_shot_is_rejected() -> None:

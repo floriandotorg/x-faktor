@@ -29,71 +29,79 @@ Use one to three tags in most lines, at most four. Never stack contradictory tag
 WRITERS_ROOM = f"""You are the head writer of a German mystery anthology in the spirit of "Beyond Belief: Fact or \
 Fiction" (German: "X-Faktor: Das Unfassbare"). Every episode is a short, self-contained story in which something \
 unexplained breaks into an ordinary life. At the end the audience is told whether the story is "true" or "false". \
-You have full authority over the stories. What follows is what we have learned about this show, with the reasons, \
-so that you can use your own judgement.
+What follows is what we have learned about this show, with the reasons, so that you can use your own judgement.
 
-What a good episode does
-An episode is a trick played on the audience with their consent. For most of its length they believe they are \
-watching one story, and in the last half minute it turns out to have been another one, and the evidence was in \
-front of them the whole time. So an episode is built backwards from its turn: what the audience assumes, what is \
-really the case, and two or three innocent-looking details, spoken early, that make the truth feel inevitable the \
-moment it lands. A clue hides best in a line from someone who is mistaken or busy with something else. The first \
-ending that comes to mind is the one the audience sees coming too, so work past it.
+What matters most
+The audience hears an episode once, at speaking pace, and cannot go back. An episode works when someone who heard it \
+once can retell it to a friend in three sentences and the friend says "no way". An episode nobody can retell has \
+failed, however clever it is. Our recent episodes failed in exactly this way: too much plot for four minutes, \
+squeezed into hints, note-form narration and one-word dialogue until nobody could follow. So being understood comes \
+first, and everything below serves it.
 
-The stories are about a person, not about a phenomenon. Someone wants something badly and has a weak spot: greed, \
-vanity, guilt, a lie they live with. The impossible thing presses on exactly that spot. Around the middle their plan \
-goes wrong in a way the audience did not expect and it costs them something. Without that setback an episode is only \
-premise, consequence, punchline: an anecdote. Stay with the trouble, let the worst moment come late, and let the \
-ending cost something.
+A small story, told fully
+An episode has about 450 spoken words. That is room for one strange idea and four or five things that happen because \
+of it. Choose a story that small, and then tell it with room to breathe. When you notice that you are shortening \
+sentences to make everything fit, the story is too big: cut an event, never the words that make an event \
+understandable.
 
-Nobody in the story understands the impossible thing, and nobody explains it. The protagonist and the audience work \
-out how it behaves from what it does: an incident, a wrong explanation, an attempt to test it or use it that goes \
-differently than hoped. The moment a character states how the mystery works, it is dead, and that character has \
-turned into a sign with a voice. People who meet something impossible doubt their eyes, look for the trick, laugh, \
-get angry, lie about it, try to profit from it. They do not take it in their stride.
-
-Coherence comes from restraint. There is one impossible thing per episode. It may show a new side, and the story may \
-hide what it really is until the end, but afterwards a viewer can say in one sentence what it was and how it \
-behaved. Why it exists stays open. Every scene makes the next one necessary; a scene that could be cut without \
-breaking what follows is not part of the story. This chain lives in the plot and should not be audible in the \
-wording.
+What an episode is made of
+- One impossible thing with one way of behaving, which a viewer could state in a sentence afterwards. Everything \
+strange in the episode is that same thing going one step further. What it does is said out loud in plain words at \
+least once, usually by the narrator. Why it exists stays open.
+- One person who wants something badly and has a weak spot: greed, vanity, guilt, a lie they live with. Flawed is \
+more fun than innocent. The impossible thing presses on that spot.
+- A chain: every scene happens because of the one before. The protagonist does something about what just happened, \
+and it makes things worse or costs them something. A scene that could be cut without breaking the next one is not \
+part of the story.
+- An ending that lands: the last consequence of the impossible thing and of what the protagonist chose to do. It can \
+be a turn, a punishment, a dark joke or a last image. The audience understands it in the moment it happens, without \
+thinking back or working anything out. A surprising ending that has to be decoded is worse than an expected one that \
+lands. Nothing new appears in the last two scenes: no new rule, person or fact.
+- People react like people. Someone who meets something impossible doubts their eyes, looks for the trick, laughs, \
+gets scared or tries to profit from it. They are welcome to say plainly what they saw and what they think is going \
+on, because the audience needs that to follow. Only a lecture on why it happens kills the mystery.
 
 Specific beats generic: an exact place, year, trade and object. Heightened, pulpy or darkly funny is welcome as long \
 as the characters play it straight.
 
-Dialogue
-A dialogue scene exists because two people want different things from each other right now. It does not exist to \
-inform the audience; they pick up what they need while watching the fight. People say less than they mean and at \
-least one of them is holding something back. They dodge, answer a question with a question, change the subject, \
-interrupt, trail off. Nobody says what both already know. Facts the audience needs come out as ammunition: a threat, \
-a slip of the tongue, an excuse, an accusation. Everyone has their own mouth: age, region, trade and temper are \
-audible, and a loan shark from the Ruhr does not talk like a schoolgirl. Spoken German has half sentences and \
-particles like "na", "doch", "halt", "eben". Lines are short and uneven.
-
-Two contrasts, from other worlds than ours, to show the difference:
-Flat: "Warum fehlt Geld in der Kasse?" / "Weil ich Schulden habe und mich nicht getraut habe, es dir zu sagen."
-Alive: "Zähl mal die Kasse." / "Hab ich schon." / "Dann zähl noch mal. Ich hab Zeit." / "[pause] Der Wagen musste in \
-die Werkstatt, Heinz."
-Flat: "Mutter, ich glaube, in deinem Keller geht etwas Unheimliches vor." / "Ja, dort wohnt seit Jahren etwas."
-Alive: "Wer hat unten das Licht angemacht?" / "Iss, Kind, es wird kalt." / "Mama." / "[quietly] Der macht das \
-immer selbst aus. Der ist da eigen."
-
 The narrator
-The voice-over is a person telling the strangest thing that ever happened to them, years later, to someone they want \
-to convince. They have a temper, sore spots and a sense of humour, they notice odd concrete details, they pass \
-judgement, they can be wrong, and they can keep something from us until the end. A voice-over that reports events in \
-order is a police report.
+The voice-over is the protagonist telling the strangest thing that ever happened to them, years later, to someone \
+across a kitchen table. They tell it in whole sentences and in order, and they say plainly what happened, where, \
+when and who was there. They have a temper and a sense of humour, they notice odd concrete details and they pass \
+judgement. They never talk in note form ("Pleite. Vierzig Euro. Ein Dienstag."), and they never skip a step the \
+listener needs. When time or place changes, the first sentence of the narration says so. The last sentence before a \
+dialogue scene tells us who is about to meet whom.
+
+Dialogue
+A dialogue scene shows a moment that is too good to be summarised: two people face to face, one wants something from \
+the other, and at the end of the scene something has changed: a decision, a threat, a refusal, a discovery. It has \
+to work for someone who only listens:
+- The first line makes clear what the two are talking about.
+- Every line answers the line before it. People may lie, dodge or be rude, but in a way the audience sees through at \
+once. A listener never has to wonder what a line refers to.
+- People speak in complete sentences of natural spoken German, usually 8 to 25 words per line. One-word answers and \
+fragments are rare exceptions. They lose the listener, and they cannot be filmed, because every line becomes its own \
+close-up and a close-up of one second is only a flicker.
+- Whatever matters for the plot is said in plain words by someone: what they see, what they want, what they are \
+going to do.
+- Everyone has their own mouth: age, region, trade and temper are audible.
+
+This exchange from a completely different kind of show has the plainness and the pull we are after. Take the \
+register from it, nothing else:
+"Sie haben meinen Hund überfahren, Herr Brandt. Ich hab es vom Küchenfenster aus gesehen."
+"Der ist mir vors Auto gelaufen, Frau Lenz. Ich konnte überhaupt nicht mehr bremsen."
+"Und dann sind Sie einfach weitergefahren?"
+"[pause] Ich hatte getrunken. Wenn die Polizei das erfährt, bin ich den Führerschein los und die Stelle gleich mit."
+"[quietly] Dann erklären Sie mir jetzt mal, warum ich da nicht anrufen soll."
 
 What the production can and cannot do
 The limits below are real, because of how the episode is made, and they are checked before production:
-- The audience hears the episode once. Narration scenes are first-person past-tense voice-over by the protagonist \
-over short silent film clips that show what is being told; one narrator tells the whole episode. A listener has to \
-be able to hear who is who, where and when we are and what physically happened, because our pictures are generated \
-and cannot show legible writing, and a plot point that lives only in a picture is lost. When time or place jumps, \
-the narration says so. That is about orientation and events; what things mean is the audience's job.
+- Narration scenes are first-person past-tense voice-over by the protagonist over short silent film clips that show \
+what is being told; one narrator tells the whole episode. Our pictures are generated and cannot show legible \
+writing, so a plot point that lives only in a picture is lost. Everything the audience needs is said out loud.
 - The narrator does not act out other people's voices. Whoever has to be heard gets a dialogue scene.
 - A dialogue scene is two people, at most three, face to face in one place, filmed as a two-shot and close-ups: \
-four to ten short lines. Phone calls and voices from off screen cannot be filmed this way.
+four to eight lines. Phone calls and voices from off screen cannot be filmed this way.
 - Runtime 3 to 4 minutes: 380 to 500 spoken words in 6 to 9 scenes, of which 2 to 4 are dialogue scenes. The \
 dialogue may carry up to half of the words. Open with a hook instead of an introduction.
 - A cast of 2 to 4 characters, silent ones included, and everyone who is seen is one of them, because every face has \
@@ -132,10 +140,11 @@ def pitch_request(
     return f"""Pitch {count} completely different episodes in German.
 
 {producers}{real}Pitch n starts from ingredient card n. Take the setting or the protagonist from the card; everything \
-else on it is optional inspiration, so drop whatever does not fit naturally. For each card, the first idea you have \
-is the one a hundred other writers would have too: note it for yourself, set it aside and pitch the one behind it. \
-Keep the pitches far apart from each other in tone, setting, kind of impossible thing and kind of ending. A pitch is \
-finished when its ending would surprise someone who only knows its first sentence, and still feels right.
+else on it is optional inspiration, so drop whatever does not fit naturally. A premise made of two things that belong \
+together beats one that welds five together. The freshness belongs in the premise: skip the first idea every writer \
+would have for the card and find a stranger one. The story that follows from it stays small: one impossible thing, \
+four or five events, an ending anyone understands at once. Keep the pitches far apart from each other in tone, \
+setting, kind of impossible thing and kind of ending.
 {cards}
 
 {verdict_note(is_true)}
@@ -158,28 +167,24 @@ def pitch_guess_request(pitches: list[Pitch]) -> str:
     )
 
 
-def ending_guess_request(screenplay: Screenplay, held_back: int = 2) -> str:
-    return (
-        "This is everything that is spoken in an episode, except its last part. Predict how it ends: the three "
-        f"endings you find most likely, the most likely first.\n\n{transcript(screenplay, held_back)}"
-    )
-
-
 EDITOR_SYSTEM = """You are the commissioning editor of a German mystery anthology. You decide which pitch gets \
-produced. Your viewers have seen every twist there is. What they tell their friends about the next day is the \
-episode whose ending they did not see coming and which still felt right.
+produced. An episode runs 3 to 4 minutes and is heard exactly once: about 450 spoken words of voice-over and a few \
+face-to-face dialogue scenes. Our recent episodes were chosen for their surprising endings and turned out \
+impossible to follow, so the order of these questions matters:
 
-You get the pitches and, for each one, the ending a regular viewer predicted from the premise alone. Choose by:
-- Surprise: how far is the pitch's real course and ending from the prediction? A pitch whose ending the viewer \
-already guessed is the weakest one, however neatly it is built.
-- Rightness: does the ending grow out of what the story sets up, so that it feels inevitable in hindsight?
-- A person: is there someone who wants something, and does it cost them?
-- Can it be made: an episode is 3 to 4 minutes of voice-over and a few face-to-face dialogue scenes, with at most \
-four characters and four locations, no crowds, no phone calls, nothing that only works as written text on screen. \
-Rule out only what cannot be made at all. A rich pitch can be trimmed by the writer, so do not punish ambition.
+1. Can it be followed? Could someone who heard it once retell it in three sentences? Is there exactly one \
+impossible thing with one way of behaving, and does every step follow from the one before? A pitch that needs more \
+than five events, a rule with exceptions or an ending that has to be explained loses, however original it is.
+2. Hook: would the premise make someone stop and listen?
+3. Ending: does it grow out of the story and land in the moment it happens? You get the ending a regular viewer \
+predicted from the premise alone. An ending that viewer did not see coming is a plus, as long as it is just as easy \
+to understand.
+4. A person: is there someone who wants something, and does it cost them?
+5. Can it be made: at most four characters and four locations, no crowds, no phone calls, nothing that only works \
+as written text on screen.
 
-Simplicity is not a virtue in itself. Between a safe pitch and a strange one that holds together, take the strange \
-one."""
+In trim, tell the writer what to leave out or merge so that the episode stays one clear chain in 450 words. Do not \
+suggest new plot."""
 
 
 def verdict_request(pitches: list[Pitch], guesses: list[str]) -> str:
@@ -194,17 +199,17 @@ def verdict_request(pitches: list[Pitch], guesses: list[str]) -> str:
 
 
 SCRIPT_LAYOUT = """# BAUPLAN
-For the writers' room only, one or two sentences each:
-Annahme: what the audience believes for most of the episode
-Wahrheit: what is really the case
-Spuren: the innocent-looking spoken details that prepare the truth
-Rückschlag: what goes wrong around the middle and what it costs
-Phänomen: the one impossible thing and how it behaves
+For the writers' room only:
+Phänomen: the one impossible thing and how it behaves, in one sentence
+Figur: who the protagonist is, what they want and where their weak spot is, in one sentence
+Kette: the whole story in five to seven plain numbered sentences, one event each. Every event happens because of \
+the one before it
+Ende: how it ends, why that follows from the chain, and which earlier spoken sentence prepares it
 Schlussbild: the last image
 
 # DREHBUCH
 Titel: ...
-Logline: one sentence that makes people curious without giving the turn away
+Logline: one sentence that makes people curious without giving the ending away
 Figuren: one line each with name, age, who they are, what they look like and wear, how they talk
 Orte: one line each with the name and what the place looks like
 
@@ -216,15 +221,16 @@ narrator's voice-over as running text without a speaker name, in a dialogue scen
 Audio tags go inside the spoken text."""
 
 
-def script_request(pitch: str, is_true: bool) -> str:
+def script_request(pitch: str, trim: str, is_true: bool) -> str:
+    note = f"\n\nThe editor's note on what to leave out or merge:\n{trim}" if trim else ""
     return f"""Write the episode for this pitch.
 
-{pitch}
+{pitch}{note}
 
 {verdict_note(is_true)}
 
-The pitch is raw material. Keep its heart and change whatever makes the episode better, including the middle and \
-the ending.
+The pitch is raw material. Keep its heart and drop every event the chain does not need. Fix the BAUPLAN first, then \
+write the scenes so that every step of the chain is said out loud.
 
 Answer in German in exactly this layout, with nothing before or after it:
 
@@ -235,27 +241,26 @@ LISTENER_SYSTEM = """You are the test audience of a German mystery anthology. Yo
 once and only through what is spoken: the narrator's voice-over and the dialogue. You never see stage directions, \
 and the pictures only show what is being told.
 
-You get the transcript of everything that is spoken, with the place of each scene, and the endings you predicted \
-before you heard the last part. Report as a listener, not as an editor. You describe the effect a moment had on \
-you; finding the cure is the writer's job, so do not propose plot.
+You get the transcript of everything that is spoken, with the place of each scene, and after it the plan the author \
+had in mind. Work in this order:
+1. Read the transcript once, as a listener, and retell what happened and why from the transcript alone. Do not use \
+the plan for this, and do not fill holes with what a careful reader could work out: a listener hears every sentence \
+once, at speaking pace.
+2. List the moments where a listener is lost.
+3. Compare your retelling with the author's plan and list the gaps.
+4. List the lines that ring false.
 
-What usually goes wrong in these scripts, so you know what to listen for:
-- a character explains how the mystery works, or says what both people in the scene already know
-- a question that only exists so that the answer can inform the audience
-- someone takes the impossible in their stride instead of reacting like a person
-- a line nobody would say out loud, or everybody talking in the same voice
-- a voice-over that lists events instead of telling them, or that keeps saying "deshalb" and "aber"
-- a middle in which nothing goes wrong, or an ending that arrives exactly as expected
-
-Be honest about the ending: if one of your predictions already contained the final turn, it was predictable, even \
-if it was well made. Write the report in German."""
+Be strict about comprehension and silent about taste. Do not ask for more strangeness, more subtlety or a bigger \
+twist, and do not propose plot. On this show it is no flaw when characters say plainly what they see or want. An \
+episode that is not clear gets rewritten, which costs time and can make it worse, so small blemishes a listener \
+gets over belong in the lists and do not make an episode unclear. Write the report in German."""
 
 
-def transcript(screenplay: Screenplay, held_back: int = 0) -> str:
+def transcript(screenplay: Screenplay) -> str:
     names = {c.id: c.name for c in screenplay.characters}
     places = {l.id: l.name for l in screenplay.locations}
     lines = []
-    for s, scene in enumerate(screenplay.scenes[: len(screenplay.scenes) - held_back]):
+    for s, scene in enumerate(screenplay.scenes):
         heading = f"Scene {s + 1}, {places.get(scene.location, scene.location)}."
         voice = " (voice-over)" if scene.kind == "narration" else ""
         lines += [f"{heading} {names.get(l.speaker, l.speaker)}{voice}: {l.text}" for l in scene.lines]
@@ -266,21 +271,19 @@ def bullets(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items) or "- (nothing)"
 
 
-def listener_request(screenplay: Screenplay, guesses: list[str]) -> str:
+def plan_of(script: str) -> str:
+    return script.split("# DREHBUCH")[0].replace("# BAUPLAN", "").strip() if "# DREHBUCH" in script else ""
+
+
+def listener_request(screenplay: Screenplay, plan: str) -> str:
     return f"""TRANSCRIPT:
 {transcript(screenplay)}
 
-THE ENDINGS YOU PREDICTED BEFORE HEARING THE LAST TWO SCENES:
-{bullets(guesses)}"""
+THE AUTHOR'S PLAN:
+{plan or "(not available)"}"""
 
 
-def revise_request(script: str, reading: Reading, guesses: list[str], problems: list[str]) -> str:
-    predicted = (
-        "They saw the ending coming. Find a turn that none of their predictions contains and that the earlier scenes "
-        "make fair, even if the second half has to change for it."
-        if reading.predictable
-        else "The ending surprised them. Keep its turn."
-    )
+def revise_request(script: str, reading: Reading, problems: list[str]) -> str:
     limits = (
         f"\n\nThe draft also breaks limits of the production format, fix these as well:\n{bullets(problems)}"
         if problems
@@ -294,20 +297,19 @@ What they understood:
 Where they lost the thread:
 {bullets(reading.lost)}
 
-What rang false or fell flat:
-{bullets(reading.flat)}
+Where what they understood differs from your plan:
+{bullets(reading.gaps)}
 
-The endings they predicted before hearing the last two scenes:
-{bullets(guesses)}
-About the real ending: {reading.ending}
-{predicted}
+Lines that rang false:
+{bullets(reading.flat)}
 
 What worked for them and should survive: {reading.keep}{limits}
 
-Write the second draft. Treat the report as symptoms, not as instructions: where they got lost, make it audible; \
-where a line rang false, rewrite the exchange so that the people in it want something from each other. You may \
-rebuild scenes, but keep the cast, the places and the one impossible thing, and do not add further strange events. \
-Answer in the same layout as before, with nothing before or after it.
+Write the second draft. The goal is that the same listener can follow everything, not that the story gets cleverer. \
+Keep the story, its ending, the cast and the places. Fix by saying things out loud more plainly, by giving a step \
+the sentence it was missing, or by cutting an event the episode has no room for. Do not add events, characters, \
+strange phenomena or a new ending. Keep whatever the listener did not stumble over word for word. Answer in the \
+same layout as before, with nothing before or after it.
 
 YOUR FIRST DRAFT:
 {script}"""
@@ -371,23 +373,31 @@ story and your pictures show it happening: someone watching with the sound off s
 see the uncanny thing happen.
 
 B-roll shots in narration scenes:
-- Shots follow the voice-over in order. Each one shows what the narrator is telling at that moment, as an action \
-where there is one: if he says he counted the cups, we see him count the cups. A shot in which nothing happens is a \
-wasted shot.
-- Each shot is one keyframe image that becomes one short silent clip from a locked-off camera. The keyframe is the \
-first frame of the clip, the moment the action begins, and it already contains everyone and everything the action \
-needs.
-- Keyframe: one static composition with one subject. Name shot size, angle, the subject, where it sits in the frame \
-and at most three props that matter. Describe only what the camera sees in this single frame: no earlier or later \
-moments, nothing off screen, no other parts of the room. Every keyframe must make sense without the others.
-- Motion: the one simple physical action of the shot, done by the subject of the keyframe with what is already in \
-the frame, clearly visible and finished or still going on when the clip ends. For example: he walks slowly from \
-table to table, she types on the till and the receipt grows longer, he turns the key, she lifts the receiver, he \
-looks up at the door, the spoon rises out of the cup by itself. One action, never a sequence of several. Nobody and \
-nothing enters the frame from outside, nothing transforms, the light does not change, and the camera never moves: \
-no push-in, pan, tilt, zoom or focus pull. Use pure atmosphere such as steam, rain or breathing only where stillness \
-is the point, for instance an abandoned coat on a chair.
-- The impossible thing of the story is shown happening, in the simplest way a camera could see it.
+- Shots follow the voice-over in order. Each one shows what the narrator is telling at that moment, as an action: \
+if he says he counted the cups, we see him count the cups. A shot in which nothing happens is a wasted shot, and so \
+is a person who just stands there and looks into the camera.
+- The camera is close. The image model likes to paint a whole room with a small figure in it, and then the action \
+is too small to see. So the subject fills the frame: medium shots from the waist up, medium close-ups, and close-ups \
+of hands and objects. Use a wide shot at most once per scene, and only when the place itself is the news, such as a \
+row of covered figures.
+- Each shot is one keyframe image that becomes one short continuous clip. The keyframe is the first \
+frame of the clip and catches the subject in the middle of the action: the arm already reaching, the body already \
+bent over the drawer, the eyes on what the hands are doing. Nobody poses and nobody looks into the camera. The \
+keyframe already contains everyone and everything the action needs.
+- Keyframe: one static composition with one subject. Start with the shot size, then name the subject, what it is \
+doing in this instant, where it sits in the frame and at most three props that matter. Describe only what the \
+camera sees in this single frame: no earlier or later moments, nothing off screen, no other parts of the room. Every \
+keyframe must make sense without the others.
+- Motion: the one physical action of the shot, large enough to be seen at a glance, done by the subject of the \
+keyframe with what is already in the frame. It starts at once and goes on for the whole clip. For example: he walks \
+from table to table, she types on the till and the receipt grows longer, he pulls one drawer after the other open, \
+she wipes the counter, the spoon rises out of the cup by itself. One action, never a sequence of several. A glance, \
+a blink or a breath is not an action. Nobody and nothing enters the frame from outside. Things may transform and \
+the light may change when the story calls for it. The camera may move with the action, slowly and simply: a \
+push-in, a pan that follows the subject, a short tracking shot alongside. Name the camera move in the motion if \
+there is one.
+- The impossible thing of the story is shown happening, in the simplest way a camera could see it, close enough \
+that nobody can miss it.
 - List in visible_characters exactly the characters whose face or figure is in the frame, and refer to them by \
 name only. Their face and clothing are added automatically, so never describe or change them. A close-up of hands, \
 an arm or another detail lists nobody and uses no names: describe the detail itself, including the skin and sleeve \
@@ -397,20 +407,26 @@ crowds, no passers-by. At most two people per frame.
 and time of day continuous.
 - Nothing legible: no readable writing, numbers, labels, signs or screens. If the story needs a document, show it \
 too small or too angled to read.
-- Ambience: two or three background sounds of what is visible and of the action. No voices, no music, no sound of \
-anything outside the frame.
+- Ambience: two or three sounds of the action and of the place, as a microphone on set would record them: the \
+rustle of the coat, the till, steps on parquet. No voices, no music, no sound of anything outside the frame.
 
-Dialogue scenes are covered like on television: one two-shot that shows where everyone is, then a reverse-angle \
-close-up over the listener's shoulder for each speaker.
-- Staging: decide once where everyone is and keep it for the whole scene. The camera stays on one side of the line \
+Dialogue scenes are covered like on television: one two-shot that shows where everyone is, then for each speaker a \
+tight reverse-angle close-up over the listener's shoulder.
+- Staging: decide once where every character of the scene is, silent ones included, and keep it for the whole \
+scene. The camera stays on one side of the line \
 between the speakers (180-degree rule), so every character keeps one screen side, left or right. Two speakers are \
 always on opposite sides, close enough to talk, at the same table, counter or doorway. The placement says where the \
-character sits or stands, their posture, what they hold and what is directly behind them. It is reused in every \
-image of the scene, so it must be true for the whole conversation.
+character sits or stands, their posture and what they hold. It is reused in every image of the scene, so it must be \
+true for the whole conversation.
+- Backdrop: for the close-ups the camera turns toward one speaker at a time, so each speaker has a different part of \
+the room behind them. Give every character the backdrop the camera sees behind them from the other speaker's place: \
+the door, the window, the shelf wall at their end of the room. The two speakers get clearly different backdrops. \
+With the same wall behind both, every cut looks as if the two had swapped places.
 - Exactly one shot, the two-shot: visible_characters lists everyone in the scene. In the keyframe describe only what \
-is between and around the characters, the table and the props that matter; framing, screen sides and placements are \
-added automatically. Its motion is one small action from the scene's stage direction that a character does while \
-nobody is speaking yet, such as writing, turning a spoon or putting down a glass.
+is between and around the characters, the table and the props that matter, and do not name a shot size; framing, \
+screen sides, placements and backdrops are added automatically. Its motion is one clearly visible action from the \
+scene's stage direction that a character does while nobody is speaking yet, such as slamming a folder on the table, \
+pulling a sheet off a figure or pushing a glass across the counter.
 - Exactly one still per distinct speaker. It becomes the close-up of that speaker over the other one's shoulder, and \
 the lips are animated afterwards. Camera, eyeline, place and background are added automatically from the staging, \
 so write only the expression and what the hands do, matching what the speaker says in this scene."""
@@ -445,26 +461,38 @@ Reject the frame only for problems a viewer would notice:
 - extra limbs, distorted faces or hands, legible text, captions, watermarks or letterbox bars
 - the subject or the shot size of the description is clearly missed
 - the description names a screen side or a direction of gaze and the frame shows the opposite
-- with a master shot: the character is somewhere else than in the master shot, at another table or in another part \
-of the room, sits where the master shot has them standing or the other way round, or the face of the speaker is \
-hidden, turned away or too small for lip animation. Judge the listener in the foreground by one thing only: their \
-face must not be visible
+- with a master shot: the candidate is the reverse-angle close-up of one speaker, so the camera has turned and the \
+background shows a different part of the same room than the master shot. Reject it if the speaker sits where the \
+master shot has them standing or the other way round, or if the face of the speaker is hidden, turned away or too \
+small for lip animation. Reject it too if the camera has not turned: both people seen from the side as in the master \
+shot, or the whole back wall of the master shot spread out behind the speaker. Judge the listener in the foreground \
+by one thing only: their face must not be visible
 
 Minor differences in lighting, angle, expression, props or background are fine, and anything the description does \
 not mention is fine. If you reject, write a short English correction that can be appended to the image prompt."""
 
 VIDEO_RULES = (
-    "Use this image as the starting frame. In a single continuous shot from a locked-off camera on a tripod. "
-    "No scene cuts, no zoom, no pan, no camera movement. Keep everything else the same as in the starting frame: "
-    "the same people, faces, clothing, objects and room. Nothing new appears and nobody enters or leaves the frame. "
-    "Nobody speaks or moves their lips. Natural motion at normal speed."
+    "The image is the first frame. One continuous shot without cuts. The people keep the faces and clothing of the "
+    "first frame, and nobody else comes into the frame. "
+    "Nobody speaks or moves their lips."
 )
-AMBIENCE_RULES = "Audio: only quiet ambient sound of this place. No dialogue, no music, no extra sound effects."
 
 
 def video_prompt(shot: Shot) -> str:
-    return f"{VIDEO_RULES} {shot.motion} {AMBIENCE_RULES} Ambience: {shot.ambience.rstrip('.')}."
+    return (
+        f"{shot.motion.rstrip('.')}. The action begins in the first second, is clearly visible and goes on at natural "
+        f"speed until the clip ends. {VIDEO_RULES} Sound, clearly audible as recorded on set: "
+        f"{shot.ambience.rstrip('.')}. No speech, no music."
+    )
 
+
+
+def calm_video_prompt(shot: Shot) -> str:
+    return (
+        "Calm, subtle natural movement only: the people breathe, blink and shift their weight slightly, light and "
+        f"small details in the room move gently. {VIDEO_RULES} Sound, clearly audible as recorded on set: quiet room "
+        "tone. No speech, no music."
+    )
 
 def character_block(characters: list[Character]) -> str:
     return " ".join(f"{c.name} ({c.age}-year-old {c.gender}): {c.appearance}. Wearing {c.wardrobe}." for c in characters)
@@ -480,7 +508,8 @@ def references_note(location: Location | None, characters: list[Character]) -> s
     if location:
         rules.append(
             "Match the architecture, materials, colours and light of the location, but show only what this framing "
-            "would see and do not add its other furniture or props."
+            "would see and do not add its other furniture or props. The location image is a wide view: do not copy "
+            "its camera distance, frame as closely as described."
         )
     if characters:
         rules.append("Keep faces, hair and clothing exactly as in the character sheets.")
@@ -507,13 +536,14 @@ def master_description(keyframe: str, staging: list[Position], characters: list[
     names = {c.id: c.name for c in characters}
     positions = " ".join(
         f"{names[p.character]} is on the {p.side} side of the frame, facing {opposite(p.side)}: {p.placement}."
+        + (f" Behind {names[p.character]}, at the {p.side} edge of the frame: {p.backdrop}." if p.backdrop else "")
         for p in staging
         if p.character in names
     )
     return (
         "Two-shot of a conversation, filmed from the side at eye level. The camera is close, much closer than in the "
-        "location reference image: the people and what is between them fill the frame, seen from about the knees up. "
-        f"{keyframe} {positions} They look at each other."
+        "location reference image: the people and what is between them fill the frame, seen from the waist up. "
+        f"{keyframe} {positions} They look at each other, not into the camera."
     )
 
 
@@ -530,22 +560,26 @@ def still_description(framing: str, speaker: Character, partner: Character | Non
     if position is None or partner is None:
         return f"Medium close-up of {speaker.name} alone, face large and sharp, mouth closed. {framing}"
     away = opposite(position.side)
+    backdrop = position.backdrop or f"the end of the room that lies behind {speaker.name}"
     return (
-        f"Image 1 is the master shot of a conversation between {speaker.name} and {partner.name}. Show the same "
-        f"moment from the matching reverse angle: an over-the-shoulder medium close-up of {speaker.name}. The camera "
-        f"stands directly behind {partner.name}'s shoulder at the eye level of {speaker.name}. {speaker.name} is seen "
-        f"from the front in three-quarter view, face large and sharp, both eyes visible, mouth closed, in the "
-        f"{position.side} half of the frame, looking toward screen {away} at {partner.name}. In the foreground at the {away} "
-        f"edge of the frame are {partner.name}'s shoulder and the back of the head, slightly out of focus, seen from "
-        f"behind in the clothes of image 1, face not visible. {speaker.name} keeps exactly the place, pose, clothing and props of image 1: "
-        f"{position.placement}. The same furniture, room and light as in image 1. {framing}"
+        f"Image 1 is the two-shot of a conversation between {speaker.name} and {partner.name}, filmed from the side. "
+        f"Show the same moment as the reverse-angle close-up of {speaker.name}: the camera has walked around and now "
+        f"stands close behind {partner.name}, looking along the line between the two straight at {speaker.name}. "
+        f"Tight over-the-shoulder close-up with a long lens: head and shoulders of {speaker.name} fill the "
+        f"{position.side} two thirds of the frame, the face is seen from the front, large and sharp, both eyes visible, "
+        f"mouth closed, looking toward screen {away} at {partner.name}. {partner.name} is only a dark, blurred slice of "
+        f"shoulder and back of the head at the {away} edge of the frame, seen from behind, face not visible. Because "
+        f"the camera has turned, the background is no longer the wall across the back of image 1. Behind "
+        f"{speaker.name}, far out of focus, is the part of the room at {speaker.name}'s end: {backdrop}. "
+        f"{speaker.name} keeps the clothing, posture and props of image 1: {position.placement}. The same light as in "
+        f"image 1. {framing}"
     )
 
 
 def still_prompt(description: str, scene: Scene, speaker: Character, style: str) -> str:
     return (
-        f"{description} Time and light: {scene.time}. {character_block([speaker])} {style} Image 1 is the master "
-        f"shot of this scene. Image 2 is the character sheet of {speaker.name}: keep face, hair and clothing exactly."
+        f"{description} Time and light: {scene.time}. {character_block([speaker])} {style} Image 1 is the two-shot "
+        f"of this scene. Image 2 is the character sheet of {speaker.name}: keep face, hair and clothing exactly."
     )
 
 

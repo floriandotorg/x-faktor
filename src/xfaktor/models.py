@@ -72,8 +72,9 @@ class Pitch(Stored):
     logline: str = Field(description="One sentence that makes someone stop and listen. Story language")
     rule: str = Field(description="The one impossible thing and how it behaves, in one sentence. Story language")
     story: str = Field(
-        description="Five to seven sentences, story language: the setup, what the protagonist does with the impossible "
-        "thing, what goes wrong, and the final turn with what it reveals"
+        description="Four or five short sentences in the story language, one event each: how it starts, what the "
+        "protagonist does with the impossible thing, how that goes wrong and how it ends. Nothing else happens in "
+        "the episode"
     )
 
 
@@ -88,23 +89,34 @@ class Guesses(Stored):
 class PitchVerdict(Stored):
     chosen: int = Field(description="Index of the pitch to produce")
     reason: str
+    trim: str = Field(
+        default="", description="What the writer should leave out or merge so that the episode stays one clear chain"
+    )
 
 
 class Reading(Stored):
     retelling: str = Field(description="What happened and why, in four to six sentences, from the transcript alone")
     lost: list[str] = Field(
         description="Moments where a first-time listener does not know who is speaking, where or when we are, what "
-        "just happened or why someone acts. Each names the scene and what is missing. Empty if none"
+        "just happened, why someone acts or what a line of dialogue refers to. Each names the scene and what is "
+        "missing. Empty if none"
+    )
+    gaps: list[str] = Field(
+        default_factory=list,
+        description="Differences between the retelling and the author's plan: a step of the chain that nobody says "
+        "out loud, a missing cause, an impossible thing that behaves differently than planned, an ending that was "
+        "understood differently or not at all. Empty if none",
     )
     flat: list[str] = Field(
-        description="The moments that ring false or fall flat, at most six, most damaging first. Each quotes the "
-        "line and says in one clause what is wrong with it. Empty if none"
+        description="The lines that ring false, at most four, most damaging first: a line nobody would say out loud, "
+        "a reply that does not answer the line before it, narration in note form, a lecture on why the impossible "
+        "thing exists. Each quotes the line and says in one clause what is wrong with it. Empty if none"
     )
-    ending: str = Field(
-        description="How the real ending compares with the guesses made before hearing it, and which earlier spoken "
-        "lines prepare it, in two or three sentences"
+    clear: bool = Field(
+        default=True,
+        description="True only if a first-time listener can follow the whole story, say what the impossible thing "
+        "did and understand the ending in the moment it happens",
     )
-    predictable: bool = Field(description="True if one of the guesses already contains the final turn")
     keep: str = Field(description="What works best and has to survive a revision, in one or two sentences")
 
 
@@ -114,15 +126,17 @@ class Shot(Stored):
         "places and close-ups of hands or other details"
     )
     keyframe: str = Field(
-        description="English image prompt for the first frame of the clip: shot size, angle, one subject, "
-        "composition. Only what is visible in this frame"
+        description="English image prompt for the first frame of the clip: shot size, one subject caught in the "
+        "middle of its action, composition. Only what is visible in this frame"
     )
     motion: str = Field(
-        description="English. The one simple physical action of this shot, done by the subject of the keyframe "
-        "with what is already in the frame. The camera does not move"
+        description="English. The one physical action of this shot, large enough to be seen at a glance and going "
+        "on for the whole clip, done by the subject of the keyframe with what is already in the frame, plus an "
+        "optional slow, simple camera move that follows it"
     )
     ambience: str = Field(
-        description="English. Two or three background sounds of what is visible and of the action, no music, no voices"
+        description="English. Two or three sounds of the action and of the place that a microphone on set would "
+        "record, no music, no voices"
     )
 
 
@@ -132,8 +146,14 @@ class Position(Stored):
         description="Screen side this character keeps in every image of the scene"
     )
     placement: str = Field(
-        description="English. Where the character sits or stands, their posture, what they hold and what is "
-        "directly behind them. True for the whole conversation"
+        description="English. Where the character sits or stands, their posture and what they hold. True for the "
+        "whole conversation"
+    )
+    backdrop: str = Field(
+        default="",
+        description="English. The part of the room the camera sees behind this character when it looks at them "
+        "from the other speaker's place, such as a door, a window or a shelf wall. Clearly different for the two "
+        "speakers",
     )
 
 

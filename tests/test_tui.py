@@ -283,16 +283,17 @@ def test_retries_hide_story_excerpts(tmp_path: Path) -> None:
 def test_write_eta_tracks_adaptations_and_repairs_on_resume(tmp_path: Path) -> None:
     state = EpisodeState(tmp_path / "folge")
     clock = FakeClock()
-    steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "ending_guesses", "listening"]
+    steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "listening"]
     for key in steps + ["revision"]:
         state.set(key, "saved")
     tracker = ProductionTracker(state, stop_after="write", clock=clock)
-    assert tracker.write_steps() == steps + ["revision", "adaptation"]
+    assert tracker.write_steps() == steps + ["revision", "adaptation", "second_listening"]
     tracker.substep("write", "adaptation", "Produktionsfassung")
     before = tracker.eta_seconds()
     clock.advance(10)
     assert 0 < tracker.eta_seconds() < before
     state.set("adaptation", "saved")
+    state.set("second_listening", "saved")
     tracker.substep("write", "repair", "Nachbesserung")
     assert tracker.write_steps()[-2:] == ["repair", "repair_adaptation"]
     assert tracker.eta_seconds() > before

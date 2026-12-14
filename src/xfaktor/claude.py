@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, TypeVar
@@ -24,8 +25,10 @@ class Claude:
         self,
         progress: Callable[[str, int], None] | None = None,
         signal: Callable[[], None] | None = None,
+        record: Callable[..., None] | None = None,
     ) -> None:
         self.signal = signal
+        self.record = record
         self.client = anthropic.AsyncAnthropic(max_retries=0)
         self.progress = progress
 
@@ -83,6 +86,22 @@ class Claude:
                 raise
             raise TimeoutError(f"Claude blieb {config.CLAUDE_IDLE_SECONDS} Sekunden ohne Fortschritt") from None
 
+    def trace(self, model: str, effort: str, system: str, content: Any, message: Any, started: float) -> None:
+        if self.record is None:
+            return
+        self.record(
+            "claude",
+            model=model,
+            answered_by=message.model,
+            effort=effort,
+            seconds=round(time.monotonic() - started, 1),
+            usd=round(self.cost(model, message.usage), 6),
+            stop_reason=message.stop_reason,
+            system=system,
+            content=content,
+            response="".join(block.text for block in message.content if block.type == "text"),
+        )
+
     async def structured(
         self,
         model: str,
@@ -92,6 +111,7 @@ class Claude:
         output: type[T],
         max_tokens: int = 128000,
     ) -> tuple[T, float]:
+        started = time.monotonic()
         manager = self.client.beta.messages.stream(
             model=model,
             max_tokens=max_tokens,
@@ -103,6 +123,7 @@ class Claude:
             messages=[{"role": "user", "content": content}],
         )
         message = await self.receive(manager)
+        self.trace(model, effort, system, content, message, started)
         if message.stop_reason == "refusal":
             raise RefusalError(f"{model} hat abgelehnt: {message.stop_details}")
         if message.stop_reason == "max_tokens":
@@ -124,6 +145,7 @@ class Claude:
         messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
         total = 0.0
         for _ in range(10):
+            started = time.monotonic()
             manager = self.client.beta.messages.stream(
                 model=model,
                 max_tokens=max_tokens,
@@ -135,6 +157,7 @@ class Claude:
                 **({"tools": tools} if tools else {}),
             )
             message = await self.receive(manager)
+            self.trace(model, effort, system, content, message, started)
             total += self.cost(model, message.usage)
             if message.stop_reason == "refusal":
                 raise RefusalError(f"{model} hat abgelehnt: {message.stop_details}")

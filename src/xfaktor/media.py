@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import re
 from pathlib import Path
 
 
@@ -36,6 +37,23 @@ async def run(*args: str) -> str:
     if process.returncode != 0:
         raise RuntimeError(f"{args[0]} fehlgeschlagen:\n{' '.join(args)}\n{stderr.decode()[-3000:]}")
     return stdout.decode()
+
+
+VOLUME = re.compile(r"mean_volume: (-?[\d.]+) dB.*?max_volume: (-?[\d.]+) dB", re.DOTALL)
+
+
+def parse_volume(output: str) -> tuple[float, float] | None:
+    found = VOLUME.search(output)
+    return (float(found.group(1)), float(found.group(2))) if found else None
+
+
+async def volume(path: Path) -> tuple[float, float] | None:
+    process = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "info", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-",
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await process.communicate()
+    return parse_volume(stderr.decode(errors="replace"))
 
 
 async def duration(path: Path) -> float:

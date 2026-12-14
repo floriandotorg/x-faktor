@@ -2,8 +2,10 @@ import asyncio
 import json
 import random
 import re
+import shutil
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +20,12 @@ from xfaktor.models import (
     Character, Direction, Guesses, ImageCheck, Location, Pitch, Pitches, PitchVerdict, Reading, Scene, SceneDirection,
     Screenplay,
 )
-from xfaktor.openrouter import OpenRouter
+from xfaktor.openrouter import OpenRouter, VideoRejected
 from xfaktor.planning import estimate_video_seconds, fit_shots, shot_count_range, shot_durations, usd_to_eur
 from xfaktor.progress import WRITE_STEPS
 from xfaktor.retry import retry
 from xfaktor.state import EpisodeState
+from xfaktor.trace import record, scope
 from xfaktor.tui import NullUI, ProductionUI
 
 STAGES = ["write", "voices", "record", "direct", "design", "frames", "film", "render"]
@@ -36,6 +39,7 @@ MAX_CAST = 4
 MAX_LOCATIONS = 4
 ADAPT_ATTEMPTS = 3
 ADULT_AGE = 18
+MIN_LINE_WORDS = 4
 SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
 
@@ -107,8 +111,24 @@ def unfaithful_lines(screenplay: Screenplay, source: str) -> list[str]:
     return problems
 
 
+def line_words(text: str) -> int:
+    return len(AUDIO_TAG.sub(" ", text).split())
+
+
 def spoken_words(screenplay: Screenplay) -> int:
-    return sum(len(AUDIO_TAG.sub(" ", line.text).split()) for scene in screenplay.scenes for line in scene.lines)
+    return sum(line_words(line.text) for scene in screenplay.scenes for line in scene.lines)
+
+
+def fragment_problems(screenplay: Screenplay) -> list[str]:
+    problems = []
+    for s, scene in enumerate(screenplay.scenes):
+        short = sum(1 for line in scene.lines if line_words(line.text) < MIN_LINE_WORDS)
+        if scene.kind == "dialogue" and short * 3 > len(scene.lines):
+            problems.append(
+                f"Scene {s}: {short} of {len(scene.lines)} dialogue lines have fewer than {MIN_LINE_WORDS} words. "
+                "People speak in complete sentences, fragments are rare exceptions"
+            )
+    return problems
 
 
 def validate_format(screenplay: Screenplay) -> list[str]:
@@ -122,7 +142,16 @@ def validate_format(screenplay: Screenplay) -> list[str]:
         problems.append(f"The episode has {len(screenplay.characters)} characters, at most {MAX_CAST} are allowed")
     if len(screenplay.locations) > MAX_LOCATIONS:
         problems.append(f"The episode has {len(screenplay.locations)} locations, at most {MAX_LOCATIONS} are allowed")
-    return problems
+    return problems + fragment_problems(screenplay)
+
+
+def production_problems(screenplay: Screenplay) -> list[str]:
+    return validate_screenplay(screenplay) + validate_format(screenplay)
+
+
+def trouble(reading: Reading) -> tuple[bool, int]:
+    return not reading.clear, len(reading.lost) + len(reading.gaps)
+
 
 
 def staging_problems(s: int, scene: Scene, planned: SceneDirection) -> list[str]:
@@ -178,24 +207,31 @@ def normalize_direction(
     return Direction(scenes=scenes), plan
 
 
-async def gather_all(tasks: list[Awaitable[None]], label: str, ui: ProductionUI | None = None) -> None:
+async def gather_all(
+    tasks: list[Awaitable[None]], label: str, ui: ProductionUI | None = None,
+    trace: Callable[..., None] | None = None,
+) -> None:
     results = await asyncio.gather(*tasks, return_exceptions=True)
     errors = [r for r in results if isinstance(r, BaseException)]
     for error in errors:
-        message = f"FEHLER ({label}): {error}"
+        if trace is not None:
+            trace("error", stage=label, error=type(error).__name__, message=str(error))
         if ui is not None:
             ui.log(f"Fehler in {label} ({type(error).__name__})", kind="warn")
         else:
-            print(message)
+            print(f"FEHLER ({label}): {error}")
     if errors:
-        raise RuntimeError(f"{len(errors)} Fehler in Stufe '{label}'")
+        detail = " (Details in debug/calls.jsonl)" if trace is not None else ""
+        raise RuntimeError(f"{len(errors)} Fehler in Stufe '{label}'{detail}")
 
 
 class Pipeline:
     def __init__(self, state: EpisodeState, ui: ProductionUI | None = None) -> None:
         self.state = state
         self._ui = ui
-        self.claude = Claude(progress=self.ui.tracker.stream_progress, signal=self.ui.tracker.stream_signal)
+        self.claude = Claude(
+            progress=self.ui.tracker.stream_progress, signal=self.ui.tracker.stream_signal, record=self.trace
+        )
         self.openrouter = OpenRouter()
         self.elevenlabs = ElevenLabs()
         self.image_slots = asyncio.Semaphore(config.IMAGE_CONCURRENCY)
@@ -212,6 +248,9 @@ class Pipeline:
             current = NullUI(getattr(self, "state", None))
             self._ui = current
         return current
+
+    def trace(self, kind: str, **fields: Any) -> None:
+        record(self.state.directory, kind, **fields)
 
     async def close(self) -> None:
         for task in self.lipsync_tasks:
@@ -301,7 +340,7 @@ class Pipeline:
             send,
             f"Claude {model}",
             fatal=(RefusalError,),
-            notify=self._claude_retry_notify,
+            notify=self._claude_retry_notify, trace=self.trace,
         )
 
     async def ask(self, model: str, effort: str, system: str, content, output, max_tokens: int = 128000):
@@ -310,7 +349,7 @@ class Pipeline:
             lambda: self.claude.structured(model, effort, system, content, output, max_tokens),
             f"Claude {model}",
             fatal=(RefusalError,),
-            notify=self._claude_retry_notify,
+            notify=self._claude_retry_notify, trace=self.trace,
         )
 
     async def render(self) -> None:
@@ -351,7 +390,8 @@ class Pipeline:
         worker_id = f"write:{key}"
         self.ui.worker_start(worker_id, "write", label, "Autorenraum", pool="llm")
         try:
-            value, cost = await produce()
+            with scope(worker_id):
+                value, cost = await produce()
         finally:
             self.ui.worker_done(worker_id)
         stored = value.model_dump() if isinstance(value, BaseModel) else value
@@ -393,7 +433,7 @@ class Pipeline:
         finally:
             self.state.file("autorenraum.md").write_text(writers_room_markdown(self.state))
 
-    async def choose(self, pitches: Pitches) -> Pitch:
+    async def choose(self, pitches: Pitches) -> tuple[Pitch, str]:
         guesses = Guesses.model_validate(
             await self.checkpoint(
                 "pitch_guesses",
@@ -413,23 +453,15 @@ class Pipeline:
         )
         chosen = pitches.pitches[min(max(verdict.chosen, 0), len(pitches.pitches) - 1)]
         self.ui.sync()
-        return chosen
+        return chosen, verdict.trim
 
-    async def listen(self, screenplay: Screenplay) -> Reading:
-        guesses = Guesses.model_validate(
-            await self.checkpoint(
-                "ending_guesses",
-                lambda: self.ask(
-                    config.EDITOR_MODEL, "medium", prompts.GUESSER_SYSTEM, prompts.ending_guess_request(screenplay), Guesses
-                ),
-            )
-        )
+    async def listen(self, key: str, screenplay: Screenplay, script: str) -> Reading:
         return Reading.model_validate(
             await self.checkpoint(
-                "listening",
+                key,
                 lambda: self.ask(
                     config.EDITOR_MODEL, "high", prompts.LISTENER_SYSTEM,
-                    prompts.listener_request(screenplay, guesses.endings), Reading,
+                    prompts.listener_request(screenplay, prompts.plan_of(script)), Reading,
                 ),
             )
         )
@@ -466,20 +498,23 @@ class Pipeline:
                 ),
             )
         )
-        chosen = await self.choose(pitches)
+        chosen, trim = await self.choose(pitches)
 
-        script = await self.draft("first_draft", prompts.script_request(pitch_markdown(chosen), is_true))
+        script = await self.draft("first_draft", prompts.script_request(pitch_markdown(chosen), trim, is_true))
         screenplay = await self.adapt("first_adaptation", script, is_true)
-        reading = await self.listen(screenplay)
-        problems = validate_screenplay(screenplay) + validate_format(screenplay)
-        if reading.lost or reading.flat or reading.predictable or problems:
+        reading = await self.listen("listening", screenplay, script)
+        problems = production_problems(screenplay)
+        if not reading.clear or problems:
             self.ui.mark_revision_needed()
-            guesses = Guesses.model_validate(self.state.get("ending_guesses")).endings
-            script = await self.draft(
-                "revision", prompts.revise_request(script, reading, guesses, problems)
-            )
-            screenplay = await self.adapt("adaptation", script, is_true)
-            problems = validate_screenplay(screenplay) + validate_format(screenplay)
+            revised = await self.draft("revision", prompts.revise_request(script, reading, problems))
+            second = await self.adapt("adaptation", revised, is_true)
+            again = await self.listen("second_listening", second, revised)
+            if problems or trouble(again) <= trouble(reading):
+                script, screenplay = revised, second
+            else:
+                self.ui.log("Die erste Fassung war verständlicher und wird verwendet", kind="info")
+            self.state.set("used_draft", "revision" if screenplay is second else "first_draft")
+            problems = production_problems(screenplay)
             if problems:
                 self.ui.log("Drehbuch wird nachgebessert", kind="retry")
                 script = await self.draft("repair", prompts.fix_request(script, problems))
@@ -512,15 +547,17 @@ class Pipeline:
                     ),
                     "Stimme",
                     fatal=(BlockedError,),
-                    notify=self._retry_notify,
+                    notify=self._retry_notify, trace=self.trace,
                 )
             finally:
                 self.ui.worker_done(key)
             self.state.set_artifact(key, {"voice_id": voice_id})
+            with scope(key):
+                self.trace("voice", description=character.voice, sample=sample, voice_id=voice_id)
             self.ui.item_done("voices", key)
             self.ui.log("Figurenstimme angelegt", kind="done")
 
-        await gather_all([design(c) for c in speakers_to_record(screenplay, self.state)], "voices", ui=self.ui)
+        await gather_all([design(c) for c in speakers_to_record(screenplay, self.state)], "voices", ui=self.ui, trace=self.trace)
 
     async def record(self) -> None:
         screenplay = self.screenplay
@@ -546,18 +583,22 @@ class Pipeline:
                             self.state.file(relative),
                         ),
                         f"Zeile {s}:{n}",
-                        notify=self._retry_notify,
+                        notify=self._retry_notify, trace=self.trace,
                     )
                 finally:
                     self.ui.worker_done(key)
             self.state.add_cost("record", key, cost)
-            self.state.set_artifact(key, {"path": relative, "duration": await duration(self.state.file(relative))})
+            seconds = await duration(self.state.file(relative))
+            self.state.set_artifact(key, {"path": relative, "duration": seconds})
+            with scope(key):
+                self.trace("speech", speaker=line.speaker, text=line.text, seconds=seconds, usd=cost, path=relative)
             self.ui.item_done("record", key)
 
         await gather_all(
             [speak(s, n) for s, scene in enumerate(screenplay.scenes) for n in range(len(scene.lines))],
             "record",
             ui=self.ui,
+            trace=self.trace,
         )
         seconds = sum(a["duration"] for k, a in self.state.data["artifacts"].items() if k.startswith("line:"))
         self.ui.log(f"Gesprochene Zeit: {seconds / 60:.1f} min", kind="milestone")
@@ -584,7 +625,8 @@ class Pipeline:
         for n in range(3):
             self.ui.worker_start("direct:plan", "direct", "Regieplan", f"Sonnet 5.5 · Versuch {n + 1}/3", pool="llm")
             try:
-                direction, cost = await self.ask(config.DIRECTOR_MODEL, "medium", prompts.DIRECTOR_SYSTEM, request, Direction)
+                with scope(f"direct:{n + 1}"):
+                    direction, cost = await self.ask(config.DIRECTOR_MODEL, "medium", prompts.DIRECTOR_SYSTEM, request, Direction)
             finally:
                 self.ui.worker_done("direct:plan")
             self.state.add_cost("direct", f"direction:{n}", cost)
@@ -613,11 +655,11 @@ class Pipeline:
             self.image(f"plate:{l.id}", f"images/plate-{l.id}.jpg", prompts.plate_prompt(l), [], "1K", label="Ortsbild")
             for l in screenplay.locations
         ]
-        await gather_all(tasks, "design", ui=self.ui)
+        await gather_all(tasks, "design", ui=self.ui, trace=self.trace)
 
     async def frames(self) -> None:
         scenes = zip(self.screenplay.scenes, self.direction.scenes)
-        await gather_all([self.scene_frames(s, scene, planned) for s, (scene, planned) in enumerate(scenes)], "frames", ui=self.ui)
+        await gather_all([self.scene_frames(s, scene, planned) for s, (scene, planned) in enumerate(scenes)], "frames", ui=self.ui, trace=self.trace)
 
     async def scene_frames(self, s: int, scene: Scene, planned: SceneDirection) -> None:
         screenplay = self.screenplay
@@ -634,7 +676,7 @@ class Pipeline:
             shots.append(
                 self.scene_image(s, k, description, scene, location, visible)
             )
-        await gather_all(shots, f"frames, Szene {s}", ui=self.ui)
+        await gather_all(shots, f"frames, Szene {s}", ui=self.ui, trace=self.trace)
         if not planned.stills:
             return
         master = self.state.file(self.state.artifact(f"keyframe:{s}:0")["path"])
@@ -646,7 +688,7 @@ class Pipeline:
                 still.framing, cast[still.speaker], cast.get(across.character) if across else None, planned.staging
             )
             stills.append(self.still_image(s, n, cast[still.speaker], description, scene, master))
-        await gather_all(stills, f"frames, Szene {s}", ui=self.ui)
+        await gather_all(stills, f"frames, Szene {s}", ui=self.ui, trace=self.trace)
         if self.reaches("render"):
             from xfaktor.render import lipsync_scene
 
@@ -694,29 +736,36 @@ class Pipeline:
             attempts = n
             attempt_prompt = f"{prompt} Correction: {issue}" if issue else prompt
             detail = f"Versuch {n}/{config.MAX_IMAGE_ATTEMPTS} · {resolution}" if n > 1 else f"Generiere {resolution}"
-            async with self.image_slots:
-                self.ui.worker_start(f"img:{key}", stage_name, label, detail, pool="image")
+            with scope(f"{key}:{n}"):
+                async with self.image_slots:
+                    self.ui.worker_start(f"img:{key}", stage_name, label, detail, pool="image")
+                    try:
+                        cost = await retry(
+                            lambda: self.openrouter.image(attempt_prompt, references, resolution, target),
+                            label,
+                            notify=self._retry_notify, trace=self.trace,
+                        )
+                    finally:
+                        self.ui.worker_done(f"img:{key}")
+                self.state.add_cost("images", f"{key}:{n}", cost)
+                self.trace(
+                    "image", prompt=attempt_prompt, resolution=resolution, usd=cost, path=relative,
+                    references=[str(path.relative_to(self.state.directory)) for path in references],
+                )
+                if not verify:
+                    break
+                self.ui.worker_start(f"chk:{key}", stage_name, label, f"Bildprüfung {n} · Sonnet", pool="check")
                 try:
-                    cost = await retry(
-                        lambda: self.openrouter.image(attempt_prompt, references, resolution, target),
-                        label,
-                        notify=self._retry_notify,
-                    )
+                    check = await verify()
                 finally:
-                    self.ui.worker_done(f"img:{key}")
-            self.state.add_cost("images", f"{key}:{n}", cost)
-            if not verify:
-                break
-            self.ui.worker_start(f"chk:{key}", stage_name, label, f"Bildprüfung {n} · Sonnet", pool="check")
-            try:
-                check = await verify()
-            finally:
-                self.ui.worker_done(f"chk:{key}")
+                    self.ui.worker_done(f"chk:{key}")
+                self.trace("check", ok=check.ok, category=check.category, issue=check.issue)
             if check.ok:
                 issue = ""
                 if n > 1:
                     self.ui.log(f"{label} · Versuch {n} bestanden", kind="done")
                 break
+            keep_rejected(target, self.state.file(f"debug/rejected/{target.stem}-{n}{target.suffix}"))
             issue = check.issue.strip() or "Match the original shot description more closely."
             category = check.category or "Sonstiges"
             if n < config.MAX_IMAGE_ATTEMPTS:
@@ -764,24 +813,52 @@ class Pipeline:
         plan = self.shot_plan()
 
         async def shoot(s: int, k: int) -> None:
-            await retry(lambda: shoot_once(s, k), f"Video {s}:{k}", base_delay=20, notify=self._retry_notify)
+            shot = direction.scenes[s].shots[k]
+            label = f"Szene {s + 1} Shot {k + 1}"
+            takes = [(prompts.video_prompt(shot), None), (prompts.calm_video_prompt(shot), "calm")]
+            for prompt, fallback in takes:
+                if fallback:
+                    self.ui.log(f"{label} · Video abgelehnt, drehe ruhige Fassung", kind="retry")
+                try:
+                    await retry(
+                        partial(shoot_once, s, k, prompt, fallback), f"Video {s}:{k}", attempts=2, base_delay=20,
+                        notify=self._retry_notify, trace=self.trace,
+                    )
+                    return
+                except VideoRejected:
+                    continue
+            await shoot_still(s, k, label)
 
-        async def shoot_once(s: int, k: int) -> None:
+        async def shoot_still(s: int, k: int, label: str) -> None:
+            from xfaktor.render import still_clip
+
+            key = f"video:{s}:{k}"
+            relative = f"video/shot-{s:02}-{k:02}.mp4"
+            keyframe = self.state.file(self.state.artifact(f"keyframe:{s}:{k}")["path"])
+            await still_clip(keyframe, plan[s][k], self.state.file(relative))
+            with scope(key):
+                self.trace("video", fallback="still", keyframe=str(keyframe), seconds=plan[s][k], path=relative)
+            self.state.set_artifact(key, {"path": relative, "fallback": "still"})
+            self.ui.log(f"{label} · Video wiederholt abgelehnt, nutze Standbild mit Kamerafahrt", kind="warn")
+            self.ui.item_done("film", key)
+
+        async def shoot_once(s: int, k: int, prompt: str, fallback: str | None) -> None:
             key = f"video:{s}:{k}"
             artifact = self.state.artifact(key) or {}
             if artifact.get("path"):
                 return
             relative = f"video/shot-{s:02}-{k:02}.mp4"
-            shot = direction.scenes[s].shots[k]
             label = f"Szene {s + 1} Shot {k + 1}"
             if "job_id" not in artifact:
-                keyframe = self.state.file(self.state.artifact(f"keyframe:{s}:{k}")["path"])
+                keyframe = self.state.artifact(f"keyframe:{s}:{k}")["path"]
                 async with self.video_slots:
                     self.ui.worker_start(key, "film", label, f"Sende Auftrag ({plan[s][k]}s)", pool="video")
                     try:
-                        job_id = await self.openrouter.submit_video(prompts.video_prompt(shot), keyframe, plan[s][k])
+                        job_id = await self.openrouter.submit_video(prompt, self.state.file(keyframe), plan[s][k])
                     finally:
                         self.ui.worker_done(key)
+                with scope(key):
+                    self.trace("video", prompt=prompt, keyframe=keyframe, seconds=plan[s][k], job_id=job_id)
                 artifact = {"job_id": job_id}
                 self.state.set_artifact(key, artifact)
                 self.ui.sync()
@@ -795,11 +872,18 @@ class Pipeline:
             finally:
                 self.ui.worker_done(f"poll:{key}")
             self.state.add_cost("film", key, cost)
-            self.state.set_artifact(key, {**artifact, "path": relative})
+            fallback_note = {"fallback": fallback} if fallback else {}
+            self.state.set_artifact(key, {**artifact, "path": relative, **fallback_note})
             self.ui.item_done("film", key)
 
-        await gather_all([shoot(s, k) for s, durations in plan.items() for k in range(len(durations))], "film", ui=self.ui)
+        await gather_all([shoot(s, k) for s, durations in plan.items() for k in range(len(durations))], "film", ui=self.ui, trace=self.trace)
         self.ui.log("Alle B-Roll-Videos fertig geladen", kind="done")
+
+
+def keep_rejected(image: Path, target: Path) -> None:
+    if image.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(image, target)
 
 
 def speakers_to_record(screenplay: Screenplay, state: EpisodeState) -> list[str]:
@@ -842,12 +926,11 @@ def listed(items: list[str]) -> str:
     return "\n".join(f"- {item}" for item in items) or "- keine"
 
 
-def reading_markdown(reading: Reading, guesses: list[str]) -> str:
+def reading_markdown(reading: Reading) -> str:
     return (
-        f"Vor dem Ende geraten:\n{listed(guesses)}\n\nVerstanden: {reading.retelling}\n\n"
-        f"Ende: {reading.ending} Vorhersehbar: {'ja' if reading.predictable else 'nein'}\n\n"
-        f"Faden verloren:\n{listed(reading.lost)}\n\nSchwache Stellen:\n{listed(reading.flat)}\n\n"
-        f"Behalten: {reading.keep}"
+        f"Verstanden: {reading.retelling}\n\nKonnte folgen: {'ja' if reading.clear else 'nein'}\n\n"
+        f"Faden verloren:\n{listed(reading.lost)}\n\nAbweichungen vom Bauplan:\n{listed(reading.gaps)}\n\n"
+        f"Schwache Stellen:\n{listed(reading.flat)}\n\nBehalten: {reading.keep}"
     )
 
 
@@ -860,14 +943,18 @@ def writers_room_markdown(state: EpisodeState) -> str:
         parts.append(f"## Erwartete Enden\n\nNur aus Titel und Logline geraten:\n{listed(expected)}")
     if choice := state.get("choice"):
         verdict = PitchVerdict.model_validate(choice)
-        parts.append(f"## Auswahl\n\nGewählt: Idee {verdict.chosen}. {verdict.reason}")
+        trim = f"\n\nWeglassen: {verdict.trim}" if verdict.trim else ""
+        parts.append(f"## Auswahl\n\nGewählt: Idee {verdict.chosen}. {verdict.reason}{trim}")
     if draft := state.get("first_draft"):
         parts.append(f"## Entwurf\n\n{draft}")
     if report := state.get("listening"):
-        guesses = Guesses.model_validate(state.get("ending_guesses") or {"endings": []}).endings
-        parts.append(f"## Hörprobe\n\n{reading_markdown(Reading.model_validate(report), guesses)}")
+        parts.append(f"## Hörprobe\n\n{reading_markdown(Reading.model_validate(report))}")
     if revision := state.get("revision"):
         parts.append(f"## Überarbeitung\n\n{revision}")
+    if report := state.get("second_listening"):
+        parts.append(f"## Zweite Hörprobe\n\n{reading_markdown(Reading.model_validate(report))}")
+    if used := state.get("used_draft"):
+        parts.append(f"Verwendet: {'zweite' if used == 'revision' else 'erste'} Fassung")
     if repair := state.get("repair"):
         parts.append(f"## Nachbesserung\n\n{repair}")
     return "\n\n".join(parts) + "\n"

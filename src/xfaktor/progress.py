@@ -44,10 +44,10 @@ WRITE_STEPS = {
     "choice": ("Eine Idee auswählen", 75),
     "first_draft": ("Erste Fassung schreiben", 240),
     "first_adaptation": ("Produktionsfassung erstellen", 120),
-    "ending_guesses": ("Wendung prüfen", 45),
     "listening": ("Hörprobe auswerten", 90),
     "revision": ("Drehbuch überarbeiten", 180),
     "adaptation": ("Zweite Fassung übertragen", 120),
+    "second_listening": ("Zweite Hörprobe auswerten", 90),
     "repair": ("Drehbuch nachbessern", 120),
     "repair_adaptation": ("Endfassung übertragen", 120),
 }
@@ -228,11 +228,11 @@ class ProductionTracker:
         return STAGE_ORDER.index(stage) < STAGE_ORDER.index(self.start_stage)
 
     def write_steps(self) -> list[str]:
-        steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "ending_guesses", "listening"]
+        steps = ["ideas", "pitch_guesses", "choice", "first_draft", "first_adaptation", "listening"]
         active = self.tracks["write"].substep_key
         repair = active in ("repair", "repair_adaptation") or self.state.get("repair") is not None
         if repair or self._revision_needed or self.state.get("revision") is not None:
-            steps += ["revision", "adaptation"]
+            steps += ["revision", "adaptation", "second_listening"]
         if repair:
             steps += ["repair", "repair_adaptation"]
         return steps
@@ -241,7 +241,7 @@ class ProductionTracker:
         steps = self.write_steps()
         total = sum(self.write_seconds[key] for key in steps)
         if "revision" not in steps:
-            total += (self.write_seconds["revision"] + self.write_seconds["adaptation"]) / 2
+            total += sum(self.write_seconds[key] for key in ("revision", "adaptation", "second_listening")) / 2
         return total
 
     def _screenplay(self) -> Screenplay | None:

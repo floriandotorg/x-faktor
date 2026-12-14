@@ -6,10 +6,10 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 
 | Stufe | Was passiert | Modell |
 |---|---|---|
-| `write` | Autorenraum: 6 Ideen aus zufälligen Zutaten, Auswahl nach Überraschung, frei geschriebenes Drehbuch, Hörprobe, zweite Fassung. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 rät, wählt aus und hört Probe, Sonnet 5.5 überträgt ins Produktionsformat |
+| `write` | Autorenraum: 6 Ideen aus zufälligen Zutaten, Auswahl nach Verständlichkeit, frei geschriebenes Drehbuch, Hörprobe, bei Bedarf eine zweite Fassung. Ergebnis in `drehbuch.md`, alle Zwischenschritte in `autorenraum.md` | Fable 5.2 schreibt, Opus 5.5 rät, wählt aus und hört Probe, Sonnet 5.5 überträgt ins Produktionsformat |
 | `voices` | Eine eigene Stimme pro Figur aus ihrer Beschreibung | ElevenLabs Voice Design |
 | `record` | Alle Zeilen sprechen, Längen messen | ElevenLabs Eleven v4 |
-| `direct` | Shot-Liste mit einer sichtbaren Handlung pro Einstellung, passend zu den Längen, und feste Positionen für Dialoge | Claude Sonnet 5.5 |
+| `direct` | Shot-Liste mit einer sichtbaren Handlung pro Einstellung, passend zu den Längen, feste Positionen und je ein eigener Hintergrund pro Sprecher für Dialoge | Claude Sonnet 5.5 |
 | `design` | Character Sheets und Ortsbilder als Referenzen | Nano Banana 3 (OpenRouter) |
 | `frames` | Keyframes für B-Roll, pro Dialog eine nahe Zweier-Einstellung und daraus die Gegenschüsse über die Schulter, alles geprüft | Nano Banana 3, Sonnet 5.5 |
 | `film` | B-Roll mit Atmo-Ton in 360p, vorher Kostenhochrechnung | Gemini Omni 1.2 Flash (OpenRouter) |
@@ -17,18 +17,38 @@ Erzeugt kurze Mystery-Folgen im Stil von „X-Faktor: Das Unfassbare“: Drehbuc
 
 ### Wie eine Geschichte entsteht
 
-1. **Ideen:** Fable schreibt sechs kurze Pitches und soll dabei jeweils den ersten, naheliegenden Einfall verwerfen.
-2. **Auswahl:** Opus sieht zuerst nur Titel und Logline und rät, wie jede Folge ausgeht. Danach wählt es den Pitch, dessen echtes Ende am weitesten von der Vorhersage entfernt ist und trotzdem stimmig wirkt. So gewinnt nicht mehr automatisch die schlichteste Idee. Machbarkeit ist nur noch ein Ausschlusskriterium.
-3. **Drehbuch:** Fable schreibt frei als Text, nicht als JSON: erst einen kurzen Bauplan (was das Publikum glaubt, was wirklich stimmt, welche beiläufigen Sätze die Wende vorbereiten, was in der Mitte schiefgeht), dann die Szenen. Der Prompt erklärt Ziele und Gründe statt Regeln aufzulisten: Niemand in der Geschichte erklärt das Rätsel, Figuren reagieren wie Menschen, und ein Dialog ist ein kleiner Streit zwischen zwei Leuten, die etwas voneinander wollen.
+Oberstes Ziel ist, dass jemand die Folge nach einmaligem Hören in drei Sätzen nacherzählen kann. Eine Folge hat rund 450 gesprochene Wörter. Das reicht für eine seltsame Idee und vier bis fünf Ereignisse, die daraus folgen.
+
+1. **Ideen:** Fable schreibt sechs kurze Pitches. Die Prämisse soll ungewöhnlich sein, die Geschichte dahinter klein: ein unmögliches Ding, vier bis fünf Ereignisse, ein Ende, das jeder sofort versteht.
+2. **Auswahl:** Opus sieht zuerst nur Titel und Logline und rät, wie jede Folge ausgeht. Danach wählt es in dieser Reihenfolge: Kann man der Geschichte folgen, zieht die Prämisse, sitzt das Ende, gibt es eine Figur, die etwas will, und lässt es sich drehen. Ein unerwartetes Ende ist ein Pluspunkt, aber nur, wenn es genauso leicht zu verstehen ist. Zur Auswahl gehört ein Hinweis, was der Autor weglassen soll.
+3. **Drehbuch:** Fable schreibt frei als Text, nicht als JSON: erst einen kurzen Bauplan (das Phänomen, die Figur, die Kette der Ereignisse, das Ende), dann die Szenen. Der Erzähler erzählt in ganzen Sätzen und der Reihe nach. Im Dialog antwortet jede Zeile auf die davor, in ganzen gesprochenen Sätzen. Was für die Handlung zählt, sagt jemand offen aus.
 4. **Produktionsfassung:** Sonnet überträgt den Text ins Produktionsformat und ergänzt Aussehen, Kleidung, Stimmen und Orte. Ein Abgleich stellt sicher, dass jeder gesprochene Satz wörtlich aus dem Drehbuch stammt.
-5. **Hörprobe:** Opus hört die Folge ohne die letzten zwei Szenen und sagt drei Enden voraus. Dann hört es alles und berichtet als Zuhörer: wo der Faden riss, welche Sätze falsch klangen (zum Beispiel jemand erklärt das Rätsel oder nimmt das Unmögliche einfach hin) und ob das Ende vorhersehbar war.
-6. **Zweite Fassung:** Hat die Hörprobe etwas gefunden, schreibt Fable genau einmal neu. War das Ende vorhersehbar, sucht es eine neue Wende. Figuren, Orte und das eine Unmögliche bleiben, weitere seltsame Ereignisse kommen nicht dazu. Harte Vorgaben wie ein einziger Erzähler, Dialoge nur von Angesicht zu Angesicht, nur Erwachsene und höchstens vier Figuren werden automatisch geprüft.
+5. **Hörprobe:** Opus hört die ganze Folge einmal, erzählt sie nach und vergleicht das Verstandene mit dem Bauplan. Es meldet, wo der Faden riss, wo das Verstandene vom Bauplan abweicht und welche Sätze falsch klangen. Geschmack und die Frage, ob das Ende vorhersehbar war, spielen keine Rolle.
+6. **Zweite Fassung:** Nur wenn der Hörer nicht folgen konnte (kleine Anmerkungen zählen nicht) oder harte Vorgaben verletzt sind, schreibt Fable genau einmal neu. Die Geschichte, das Ende, die Figuren und die Orte bleiben. Es wird deutlicher gesagt oder gestrichen, nichts Neues erfunden. Die zweite Fassung geht noch einmal in die Hörprobe. Ist sie schlechter zu verstehen als die erste, wird die erste produziert.
+
+Harte Vorgaben wie ein einziger Erzähler, Dialoge nur von Angesicht zu Angesicht, nur Erwachsene, höchstens vier Figuren und Dialoge ohne Ein-Wort-Zeilen werden automatisch geprüft.
 
 ### Wie Bilder und Videos entstehen
 
-- **B-Roll:** Jede Einstellung zeigt, was der Erzähler gerade sagt, als eine einfache sichtbare Handlung: Er zählt die Becher, sie tippt in die Kasse, der Löffel hebt sich von allein. Die Kamera steht fest und nichts kommt von außen ins Bild. Der Videoprompt verlangt ausdrücklich eine einzige Einstellung ohne Schnitt, weil Gemini Omni sonst von sich aus mehrere Einstellungen schneidet.
-- **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts sitzt oder steht. Zuerst entsteht eine nahe Zweier-Einstellung von der Seite. Aus ihr entsteht für jeden Sprecher der Gegenschuss über die Schulter des Gegenübers: gleicher Platz, gleiche Haltung, gleicher Tisch, und das Gegenüber bleibt als Schulter im Anschnitt. Die Bildprüfung vergleicht jeden Gegenschuss mit der Zweier-Einstellung. Die Zweier-Einstellung läuft 3 Sekunden als Auftakt und zeigt eine kleine Handlung aus der Szene.
+- **B-Roll:** Jede Einstellung zeigt, was der Erzähler gerade sagt, als eine gut sichtbare Handlung: Er zählt die Becher, sie tippt in die Kasse, der Löffel hebt sich von allein. Die Kamera ist nah, das Motiv füllt das Bild, und das Startbild zeigt die Figur schon mitten in der Bewegung. Eine Totale gibt es höchstens einmal pro Szene. Die Kamera darf der Handlung langsam folgen (Ranfahrt, Schwenk, kurze Fahrt), aber nichts kommt von außen ins Bild. Der Videoprompt beginnt mit der Handlung und verlangt eine einzige Einstellung ohne Schnitt. Einstellungen dauern 3 bis 6 Sekunden.
+- **Dialoge:** Die Regie legt pro Szene fest, wer links und wer rechts sitzt oder steht und welchen Teil des Raums die Kamera hinter jedem Sprecher sieht. Zuerst entsteht eine nahe Zweier-Einstellung von der Seite. Aus ihr entsteht für jeden Sprecher die nahe Gegenaufnahme über die Schulter des Gegenübers. Dabei dreht sich die Kamera: Hinter jedem Sprecher liegt sein eigenes Ende des Raums. Mit derselben Wand hinter beiden wirkt jeder Schnitt, als hätten die zwei die Plätze getauscht. Die Bildprüfung lehnt Gegenaufnahmen ab, bei denen sich die Kamera nicht gedreht hat. Die Zweier-Einstellung läuft 2 Sekunden als Auftakt und zeigt eine Handlung aus der Szene. Jede Dialogzeile bleibt mindestens 2 Sekunden im Bild.
+- **Ton:** Der Atmo-Ton der Videoclips ist oft sehr leise. Der Schnitt misst jeden Clip und hebt ihn auf eine hörbare Lautstärke an, ohne zu übersteuern.
 - **Auflösung:** `VIDEO_RESOLUTION` in `src/xfaktor/config.py` steht auf `360p`, der günstigsten Stufe. `720p` kostet das Dreifache und zeigt Gesichter und Hände deutlich sauberer.
+
+### Debug-Ausgaben
+
+Jede Folge protokolliert alle Generierungen in `episodes/<id>/debug/`:
+
+- `calls.jsonl` enthält eine Zeile pro Aufruf mit Zeit, Art (`claude`, `image`, `check`, `video`, `speech`, `voice`) und Schlüssel (zum Beispiel `write:first_draft` oder `keyframe:3:1:2` für den zweiten Versuch). Bei Claude stehen dort Systemprompt, Anfrage, Antwort, Modell, Dauer und Kosten, bei Bildern und Videos der vollständige Prompt und die Referenzbilder, bei Bildprüfungen das Urteil.
+- `rejected/` enthält jedes Bild, das die Bildprüfung abgelehnt hat, mit der Versuchsnummer im Namen.
+
+Beispiele:
+
+```sh
+jq -r 'select(.kind == "image") | [.key, .prompt] | @tsv' episodes/<id>/debug/calls.jsonl
+jq -r 'select(.kind == "check" and (.ok | not)) | [.key, .category, .issue] | @tsv' episodes/<id>/debug/calls.jsonl
+jq -r 'select(.key == "write:first_draft") | .response' episodes/<id>/debug/calls.jsonl
+```
 
 ### Was parallel läuft
 

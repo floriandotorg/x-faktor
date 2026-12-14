@@ -12,6 +12,7 @@ async def retry(
     base_delay: float = 10.0,
     fatal: tuple[type[BaseException], ...] = (),
     notify: Callable[[str], None] = print,
+    trace: Callable[..., None] | None = None,
 ) -> T:
     for n in range(1, attempts + 1):
         try:
@@ -19,6 +20,8 @@ async def retry(
         except fatal:
             raise
         except Exception as error:
+            if trace is not None:
+                trace("retry", label=label, attempt=n, error=type(error).__name__, message=str(error))
             if n == attempts:
                 raise
             delay = base_delay * 2 ** (n - 1)

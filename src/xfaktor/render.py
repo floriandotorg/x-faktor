@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from xfaktor import config
-from xfaktor.media import duration, run
+from xfaktor.media import duration, run, volume
 from xfaktor.models import Scene, Screenplay
 from xfaktor.state import EpisodeState
 from xfaktor.tui import ProductionUI
@@ -18,6 +18,10 @@ AUDIO_OUT = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
 FADE = 0.4
 VOICE_DELAY = 0.3
 LINE_GAP = 0.35
+MIN_LINE_SECONDS = 2.0
+AMBIENCE_TARGET_DB = -28.0
+AMBIENCE_PEAK_DB = -6.0
+MAX_AMBIENCE_GAIN_DB = 30.0
 TALKINGHEAD_SLOTS = asyncio.Semaphore(config.LIPSYNC_CONCURRENCY)
 DUCK = "sidechaincompress=threshold=0.02:ratio=6:attack=15:release=400"
 
@@ -31,13 +35,24 @@ async def ffmpeg(*args: str) -> None:
     await run("ffmpeg", "-y", "-v", "error", *args)
 
 
+def ambience_gain(measured: tuple[float, float] | None) -> float:
+    if measured is None:
+        return 0.0
+    mean, peak = measured
+    return max(min(AMBIENCE_TARGET_DB - mean, AMBIENCE_PEAK_DB - peak, MAX_AMBIENCE_GAIN_DB), 0.0)
+
+
 async def clip_segment(clip: Path, seconds: float, ambience_volume: float, target: Path) -> None:
     video = (
         f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,fps={config.FPS},"
         f"tpad=stop_mode=clone:stop_duration=30,trim=duration={seconds},setpts=PTS-STARTPTS[v]"
     )
     audio_source = "[0:a]" if await has_audio(clip) else "anullsrc=r=48000:cl=stereo,"
-    audio = f"{audio_source}aresample=48000,apad,atrim=duration={seconds},volume={ambience_volume},asetpts=PTS-STARTPTS[a]"
+    gain = ambience_gain(await volume(clip))
+    audio = (
+        f"{audio_source}aresample=48000,volume={gain:.1f}dB,apad,atrim=duration={seconds},"
+        f"volume={ambience_volume},asetpts=PTS-STARTPTS[a]"
+    )
     await ffmpeg("-i", str(clip), "-filter_complex", f"{video};{audio}", "-map", "[v]", "-map", "[a]", *VIDEO_OUT, *AUDIO_OUT, str(target))
 
 
@@ -71,16 +86,26 @@ def cover_16_9(image: Image.Image) -> Image.Image:
 
 
 async def still_segment(image: Path, voice: Path, seconds: float, variant: int, target: Path) -> None:
-    frames = math.ceil(seconds * config.FPS)
-    source = cover_16_9(Image.open(image).convert("RGB"))
     delay = int(VOICE_DELAY * 1000)
     audio = f"[1:a]aresample=48000,adelay={delay}:all=1,apad,atrim=duration={seconds}[a]"
+    await ken_burns(
+        image, seconds, variant, target,
+        "-i", str(voice), "-filter_complex", audio, "-map", "0:v", "-map", "[a]", *AUDIO_OUT,
+    )
+
+
+async def still_clip(image: Path, seconds: float, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    await ken_burns(image, seconds, 0, target, "-an")
+
+
+async def ken_burns(image: Path, seconds: float, variant: int, target: Path, *audio: str) -> None:
+    frames = math.ceil(seconds * config.FPS)
+    source = cover_16_9(Image.open(image).convert("RGB"))
     process = await asyncio.create_subprocess_exec(
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(config.FPS), "-i", "-",
-        "-i", str(voice),
-        "-filter_complex", audio, "-map", "0:v", "-map", "[a]",
-        *VIDEO_OUT, *AUDIO_OUT, "-t", str(seconds), str(target),
+        *audio, *VIDEO_OUT, "-t", str(seconds), str(target),
         stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     for n in range(frames):
@@ -183,7 +208,7 @@ async def talking_video(
 
 
 def line_seconds(seconds: float) -> float:
-    return seconds + VOICE_DELAY + LINE_GAP
+    return max(seconds + VOICE_DELAY + LINE_GAP, MIN_LINE_SECONDS)
 
 
 def lipsync_directory(state: EpisodeState) -> Path | None:
@@ -242,7 +267,7 @@ async def dialogue_scene(
     intro: Path, lines: list[tuple[Path, Path, float]], talking: list[Path | None], work: Path, target: Path
 ) -> None:
     intro_part = work / f"{target.stem}-intro.mp4"
-    await clip_segment(intro, config.INTRO_SHOT_SECONDS, 0.8, intro_part)
+    await clip_segment(intro, config.INTRO_SCREEN_SECONDS, 0.8, intro_part)
     parts = [intro_part]
     for n, ((still, voice, seconds), video) in enumerate(zip(lines, talking)):
         part = work / f"{target.stem}-line{n}.mp4"
@@ -254,12 +279,12 @@ async def dialogue_scene(
     raw = work / f"{target.stem}-raw.mp4"
     await concat(parts, raw)
     total = await duration(raw)
-    bed_seconds = total - config.INTRO_SHOT_SECONDS
+    bed_seconds = total - config.INTRO_SCREEN_SECONDS
     video_fade, audio_fade = fades(total)
     bed_source = "[1:a]" if await has_audio(intro) else "anullsrc=r=48000:cl=stereo,"
     graph = (
         f"{bed_source}aresample=48000,volume=0.2,atrim=duration={bed_seconds},"
-        f"adelay={config.INTRO_SHOT_SECONDS * 1000}:all=1,apad,atrim=duration={total}[bed];"
+        f"adelay={config.INTRO_SCREEN_SECONDS * 1000}:all=1,apad,atrim=duration={total}[bed];"
         f"[0:a]asplit=2[main][key];[bed][key]{DUCK}[ducked];"
         f"[main][ducked]amix=inputs=2:normalize=0,{audio_fade}[a];[0:v]{video_fade}[v]"
     )

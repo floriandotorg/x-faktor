@@ -9,6 +9,11 @@ from xfaktor.media import data_url
 
 API = "https://openrouter.ai/api/v1"
 POLL_SECONDS = 15
+TRANSIENT_STATUS = {401, 402, 408, 429}
+
+
+class VideoRejected(RuntimeError):
+    pass
 
 
 class OpenRouter:
@@ -54,6 +59,8 @@ class OpenRouter:
             ],
         }
         response = await self.client.post(f"{API}/videos", json=body)
+        if response.is_client_error and response.status_code not in TRANSIENT_STATUS:
+            raise VideoRejected(f"Videoauftrag abgelehnt: {response.status_code} {response.text}")
         if response.is_error:
             raise RuntimeError(f"Videoauftrag fehlgeschlagen: {response.status_code} {response.text}")
         return response.json()["id"]
@@ -65,7 +72,7 @@ class OpenRouter:
             if status == "completed":
                 break
             if status in ("failed", "cancelled", "expired"):
-                raise RuntimeError(f"Video {job_id} {status}: {job.get('error')}")
+                raise VideoRejected(f"Video {job_id} {status}: {job.get('error')}")
             await asyncio.sleep(POLL_SECONDS)
         content = await self.client.get(f"{API}/videos/{job_id}/content", params={"index": 0})
         content.raise_for_status()
